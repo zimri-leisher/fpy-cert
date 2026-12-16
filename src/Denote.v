@@ -24,7 +24,7 @@ Variant IllFormedE : Type -> Type :=
 
 Definition AllE := (PanicE +' IllFormedE) +' HostE.
 
-Definition RuntimeE := PanicE.
+Definition RuntimeE := PanicE +' IllFormedE.
 
 Definition UnhandledTree : Type := itree AllE Value.
 
@@ -48,14 +48,14 @@ Definition eval_bin_op (op : BinOp) (v1 v2 : Value) : OpResult :=
     | _, _, _ => OpIllTyped
     end.
 
-Definition denote_bin_op (op : BinOp) (v1 v2 : Value) : BaseTree :=
+Definition denote_bin_op (op : BinOp) (v1 v2 : Value) : UnhandledTree :=
     match eval_bin_op op v1 v2 with
     | OpOk v => Ret v
     | OpOverflow => x <- trigger Overflow ;; match x : void with end
     | OpIllTyped => x <- trigger (TypeError "ill typed") ;; match x : void with end
     end.
 
-Fixpoint denote_term (o : Term) : BaseTree :=
+Fixpoint denote_term (o : Term) : UnhandledTree :=
     match o with
     | t_value v => Ret v
     | t_bin_op op t1 t2 =>
@@ -67,7 +67,7 @@ Fixpoint denote_term (o : Term) : BaseTree :=
     end.
 
 
-Definition handler_host : HostE ~> stateT tlm_env (itree FinalE) :=
+Definition handler_host : HostE ~> stateT tlm_env (itree RuntimeE) :=
     fun _ e env =>
         match e with
         | GetTlm z =>
@@ -78,9 +78,9 @@ Definition handler_host : HostE ~> stateT tlm_env (itree FinalE) :=
         end.
 
 
-Definition handler_base : BaseE ~> stateT tlm_env (itree FinalE) :=
+Definition handler_base : AllE ~> stateT tlm_env (itree RuntimeE) :=
     case_ pure_state handler_host.
 
-Definition handle_base_events (t : BaseTree) (env : tlm_env) : FinalTree :=
+Definition handle_base_events (t : UnhandledTree) (env : tlm_env) : RuntimeTree :=
     interp_state handler_base t env.
 

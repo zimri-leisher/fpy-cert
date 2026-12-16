@@ -1,10 +1,31 @@
+From ExtLib Require Import Structures.Monads Data.Monads.OptionMonad.
 From FpyCert Require Import Syntax State.
+Import MonadNotation.
+Open Scope monad_scope.
 
 
 Definition bin_op_result_type (op : BinOp) (t1 t2 : Ty) : option Ty :=
-    match base_ty t1, base_ty t2 with
+    match t1, t2 with
+        | T_Int, T_Int => Some T_Int
+        | T_F64, T_F64 => Some T_F64
+        | T_I64, T_I64 => Some T_I64
         | _, _ => None
     end.
+
+Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
+    match t with
+    | t_value v_unit => Some T_Unit
+    | t_value (v_bool _) => Some T_Bool
+    | t_value (v_int _) => Some T_Int
+    | t_value (v_f64 _) => Some T_F64
+    | t_value (v_i64 _) => Some T_I64
+    | t_bin_op op lhs rhs => 
+        lhs_type <- type_of ctx lhs ;;
+        rhs_type <- type_of ctx rhs ;;
+        bin_op_result_type op lhs_type rhs_type
+    | t_tlm_ident i => ctx i
+    end.
+
 
 Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
     | ST_Unit :
@@ -13,6 +34,10 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
         forall b, syn_typed ctx (t_value (v_bool b)) T_Bool
     | ST_Int :
         forall z, syn_typed ctx (t_value (v_int z)) T_Int
+    | ST_I64 :
+        forall z, syn_typed ctx (t_value (v_i64 z)) T_I64
+    | ST_F64 :
+        forall f, syn_typed ctx (t_value (v_f64 f)) T_F64
     | ST_TlmIdent :
         forall i t,
         ctx i = Some t ->
@@ -24,6 +49,12 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
         bin_op_result_type o T1 T2 = Some T3 ->
         syn_typed ctx (t_bin_op o t1 t2) T3
     .
+
+Definition type_checking_sound : Prop := forall ctx term ty,
+    type_of ctx term = Some ty -> syn_typed ctx term ty.
+
+Definition type_checking_complete : Prop := forall ctx term ty,
+    syn_typed ctx term ty -> type_of ctx term = Some ty.
 
 (* Inductive signedness : Type := Signed | Unsigned.
 Inductive int_width : Type := IW8 | IW16 | IW32 | IW64.

@@ -3,6 +3,7 @@
 -Q proof FpyCert
 
 src/Syntax.v
+src/Notation.v
 src/SyntacticTyping.v
 src/Integers.v
 src/State.v
@@ -11,7 +12,9 @@ src/Semantics.v
 src/Evaluate.v
 src/LLVMBuilder.v
 src/Codegen.v
+src/Main.v
 proof/TypingFacts.v
+proof/SyntacticTypingFacts.v
 proof/VellvmRun.v
 proof/VellvmMem.v
 proof/VellvmMem64.v

@@ -5,16 +5,18 @@ From FpyCert Require Import Denote Syntax State.
 Variant EvalOut : Type :=
     | Done (v : Value)
     | Panic {X : Type} (e : PanicE X)
+    | IllFormed {X : Type} (e : IllFormedE X)
     | OutOfFuel.
 
-Fixpoint eval_itree (fuel : nat) (t : FinalTree) : EvalOut :=
+Fixpoint eval_itree (fuel : nat) (t : RuntimeTree) : EvalOut :=
     match fuel with
     | O => OutOfFuel
     | S n =>
         match observe t with
         | RetF (_, v) => Done v
         | TauF t' => eval_itree n t'
-        | VisF e _ => Panic e
+        | VisF _ (inl1 e) _ => Panic e
+        | VisF _ (inr1 e) _ => IllFormed e
         end
     end.
 
