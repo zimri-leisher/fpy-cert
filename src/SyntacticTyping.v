@@ -14,11 +14,11 @@ Definition bin_op_result_type (op : BinOp) (t1 t2 : Ty) : option Ty :=
 
 Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
     match t with
-    | t_value v_unit => Some T_Unit
-    | t_value (v_bool _) => Some T_Bool
-    | t_value (v_int _) => Some T_Int
-    | t_value (v_f64 _) => Some T_F64
-    | t_value (v_i64 _) => Some T_I64
+    | t_unit => Some T_Unit
+    | t_bool _ => Some T_Bool
+    | t_int _ => Some T_Int
+    | t_f64 _ => Some T_F64
+    | t_i64 _ => Some T_I64
     | t_bin_op op lhs rhs => 
         lhs_type <- type_of ctx lhs ;;
         rhs_type <- type_of ctx rhs ;;
@@ -30,15 +30,15 @@ Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
 
 Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
     | ST_Unit :
-        syn_typed ctx (t_value v_unit) T_Unit
+        syn_typed ctx t_unit T_Unit
     | ST_Bool :
-        forall b, syn_typed ctx (t_value (v_bool b)) T_Bool
+        forall b, syn_typed ctx (t_bool b) T_Bool
     | ST_Int :
-        forall z, syn_typed ctx (t_value (v_int z)) T_Int
+        forall z, syn_typed ctx (t_int z) T_Int
     | ST_I64 :
-        forall z, syn_typed ctx (t_value (v_i64 z)) T_I64
+        forall z, syn_typed ctx (t_i64 z) T_I64
     | ST_F64 :
-        forall f, syn_typed ctx (t_value (v_f64 f)) T_F64
+        forall f, syn_typed ctx (t_f64 f) T_F64
     | ST_TlmIdent :
         forall i t,
         ctx i = Some t ->

@@ -10,8 +10,9 @@ Theorem type_of_sound : forall ctx term ty,
     type_of ctx term = Some ty -> syn_typed ctx term ty.
 Proof.
     intros ctx term.
-    induction term as [v | op lhs IHlhs rhs IHrhs | i]; intros ty H; cbn in H.
-    - destruct v; injection H as <-; constructor.
+    induction term as [| | | | | op lhs IHlhs rhs IHrhs | i | cast_ty tm _];
+        intros ty H; cbn in H;
+        try (injection H as <-; constructor).
     - destruct (type_of ctx lhs) as [lhs_ty |]; [| discriminate].
       destruct (type_of ctx rhs) as [rhs_ty |]; [| discriminate].
       exact (ST_BinOp ctx op lhs rhs lhs_ty rhs_ty ty
@@ -23,7 +24,7 @@ Theorem type_of_complete : forall ctx term ty,
     syn_typed ctx term ty -> type_of ctx term = Some ty.
 Proof.
     intros ctx term ty H.
-    induction H as [| | | | | | op lhs rhs lhs_ty rhs_ty ty _ IHlhs _ IHrhs Hop];
+    induction H as [| | | | | | op lhs rhs lhs_ty rhs_ty ty _ IHlhs _ IHrhs Hop |];
         cbn; try reflexivity.
     - assumption.
     - rewrite IHlhs, IHrhs. exact Hop.
