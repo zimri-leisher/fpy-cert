@@ -43,6 +43,11 @@ Definition eval_bin_op (op : BinOp) (v1 v2 : Value) : OpResult :=
     match op, v1, v2 with
     | BinOp_Add, v_int z1, v_int z2 => 
         OpOk (v_int (z1 + z2))
+    | BinOp_Add, v_i64 z1, v_i64 z2 => 
+        (* third arg is carry bit, don't need it *)
+        if eq (add_overflow z1 z2 zero) zero
+        then OpOk (v_i64 (add z1 z2))
+        else OpOverflow
     | BinOp_Add, v_f64 f1, v_f64 f2 =>
         OpOk (v_f64 (Float.add f1 f2))
     | _, _, _ => OpIllTyped

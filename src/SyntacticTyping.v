@@ -24,6 +24,7 @@ Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
         rhs_type <- type_of ctx rhs ;;
         bin_op_result_type op lhs_type rhs_type
     | t_tlm_ident i => ctx i
+    | t_cast ty tm => Some ty
     end.
 
 
@@ -48,6 +49,9 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
         syn_typed ctx t2 T2 ->
         bin_op_result_type o T1 T2 = Some T3 ->
         syn_typed ctx (t_bin_op o t1 t2) T3
+    | ST_Cast :
+        forall ty tm,
+        syn_typed ctx (t_cast ty tm) ty
     .
 
 Definition type_checking_sound : Prop := forall ctx term ty,

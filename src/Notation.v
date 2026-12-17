@@ -3,6 +3,7 @@ From FpyCert Require Import Syntax.
 
 
 Declare Custom Entry fpy_term.
+Declare Custom Entry fpy_type.
 Declare Scope fpy_scope.
 Open Scope fpy_scope.
 
@@ -25,9 +26,29 @@ Inductive Term : Set :=
     | t_bin_op : BinOp -> Term -> Term -> Term
     | t_tlm_ident : Z -> Term
     .
+
+
+    | T_Unit : Ty
+    | T_Bool : Ty
+    | T_Int : Ty
+    | T_F64 : Ty
+    | T_I64 : Ty
+    | T_Or : Ty -> Ty -> Ty
+    | T_Top : Ty
+    | T_Bot : Ty
 *)
 
 Notation "<{ e }>" := e (e custom fpy_term at level 99) : fpy_scope.
+
+Notation "'unit'" := T_Unit (in custom fpy_type at level 0) : fpy_scope.
+Notation "'bool'" := T_Bool (in custom fpy_type at level 0) : fpy_scope.
+Notation "'Int'" := T_Int (in custom fpy_type at level 0) : fpy_scope.
+Notation "'I64'" := T_I64 (in custom fpy_type at level 0) : fpy_scope.
+Notation "'F64'" := T_F64 (in custom fpy_type at level 0) : fpy_scope.
+Notation "X | Y" := (T_Or X Y) (in custom fpy_type at level 99, left associativity) : fpy_scope.
+Notation "'Any'" := T_Top (in custom fpy_type at level 0) : fpy_scope.
+Notation "'Never'" := T_Bot (in custom fpy_type at level 0) : fpy_scope.
+
 
 Notation "'unit'" := (t_value v_unit) (in custom fpy_term at level 0) : fpy_scope.
 

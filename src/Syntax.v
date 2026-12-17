@@ -17,6 +17,7 @@ Inductive Term : Set :=
     | t_value : Value -> Term
     | t_bin_op : BinOp -> Term -> Term -> Term
     | t_tlm_ident : Z -> Term
+    | t_cast : Ty -> Term -> Term
     .
 
 Inductive Ty : Set :=
