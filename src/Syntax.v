@@ -10,7 +10,6 @@ Inductive Ty : Set :=
     | T_Top : Ty
     | T_Bot : Ty
     | T_Or : Ty -> Ty -> Ty
-    | T_Singleton : Ty -> Value -> Ty
     .
 
 Variant BinOp : Set :=

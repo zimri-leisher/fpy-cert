@@ -17,6 +17,7 @@ src/Evaluate.v
 src/LLVMBuilder.v
 src/Codegen.v
 src/EmitLLVM.v
+src/RelateFpyToLLVM.v
 src/Compiler.v
 src/Main.v
 proof/TypingFacts.v

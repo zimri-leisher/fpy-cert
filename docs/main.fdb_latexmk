@@ -1,14 +1,14 @@
 # Fdb version 4
-["bibtex main"] 1797568596.6108 "main.aux" "main.bbl" "main" 1797568710.9178 0
+["bibtex main"] 1797569927.43641 "main.aux" "main.bbl" "main" 1797569928.80074 0
   "./references.bib" 1797568396.85386 7103 702d8c068abbb40c749d757236fe5a08 ""
   "/usr/local/texlive/2026/texmf-dist/bibtex/bst/acmart/ACM-Reference-Format.bst" 1786999424 94292 6c9c536013d461258ea4a4813fe90aa8 ""
-  "main.aux" 1797568710.60655 6502 dbdcd0acc3c35ba07983a24abd17f5e1 "pdflatex"
+  "main.aux" 1797569928.49464 6502 e2527678e6300819e027387d309aec3e "pdflatex"
   (generated)
   "main.bbl"
   "main.blg"
   (rewritten before read)
-["pdflatex"] 1797568709.62467 "/home/zleisher/work/fprime/fpy-cert/docs/main.tex" "main.pdf" "main" 1797568710.91795 0
-  "/home/zleisher/work/fprime/fpy-cert/docs/main.tex" 1797568709.44653 24292 ee3d73ba9966b9fced8d60c0c1871f86 ""
+["pdflatex"] 1797569927.52918 "/home/zleisher/work/fprime/fpy-cert/docs/main.tex" "main.pdf" "main" 1797569928.8009 0
+  "/home/zleisher/work/fprime/fpy-cert/docs/main.tex" 1797569925.99733 26198 80c91f3c88286aad00daad5516e22232 ""
   "/usr/local/texlive/2026/texmf-dist/fonts/enc/dvips/inconsolata/i4-t1-4.enc" 1558214095 7693 0f2dce6d313c82989ec3a67fc24df2a0 ""
   "/usr/local/texlive/2026/texmf-dist/fonts/enc/dvips/libertine/lbtn_25tcsq.enc" 1490131464 2921 8ca0eb0831f9bc5da080d3697cfe67bf ""
   "/usr/local/texlive/2026/texmf-dist/fonts/enc/dvips/libertine/lbtn_76gpa5.enc" 1490131464 2933 9ad527ce78d7c5fa0a642dead095f172 ""
@@ -322,10 +322,10 @@
   "figures/eval-errors.png" 1797548545.32939 320030 0129d85466e1974b872d2cf8aaf538b0 ""
   "figures/eval-values.png" 1797548544.37888 254809 446604141fea208f9b6fdb88a70bfa01 ""
   "itree.png" 1797537472.23776 27535 408a1267482587abecda3c99d7b35dc0 ""
-  "main.aux" 1797568710.60655 6502 dbdcd0acc3c35ba07983a24abd17f5e1 "pdflatex"
-  "main.bbl" 1797568596.7019 11741 ae97b23a5435f3f3adce22c6806fe3e2 "bibtex main"
-  "main.out" 1797568710.60676 2643 4809f92f7a1b2ec4d4d17b1ac31986ca "pdflatex"
-  "main.tex" 1797568709.44653 24292 ee3d73ba9966b9fced8d60c0c1871f86 ""
+  "main.aux" 1797569928.49464 6502 e2527678e6300819e027387d309aec3e "pdflatex"
+  "main.bbl" 1797569927.52317 11741 ae97b23a5435f3f3adce22c6806fe3e2 "bibtex main"
+  "main.out" 1797569928.49494 2643 4809f92f7a1b2ec4d4d17b1ac31986ca "pdflatex"
+  "main.tex" 1797569925.99733 26198 80c91f3c88286aad00daad5516e22232 ""
   (generated)
   "main.aux"
   "main.log"

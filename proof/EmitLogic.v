@@ -17,7 +17,7 @@ From ITree Require Import Basics.HeterogeneousRelations Eq.Rutt Eq.RuttFacts.
 From Paco Require Import paco.
 From Vellvm Require Import Floats Syntax Utils Params Semantics Interfaces.Memory ParamsV IPtrInfinite Theory.Equational.
 From Vellvm Require Import Implementations.Memory Semantics.Libraries Semantics.VellvmFloats.
-From FpyCert Require Import VellvmRun Syntax State Denote EmitLLVM.
+From FpyCert Require Import VellvmRun Syntax State Denote EmitLLVM RelateFpyToLLVM.
 
 Import ListNotations ITreeNotations.
 Local Open Scope string_scope.
@@ -25,7 +25,7 @@ Local Open Scope list_scope.
 Local Open Scope itree_scope.
 Local Open Scope Z_scope.
 
-(* The parameters in terms of which [VellvmRun] is stated. [EmitLLVM.Pa] is convertible. *)
+(* The parameters in terms of which [VellvmRun] is stated. [RelateFpyToLLVM.Pa] is convertible. *)
 #[local] Existing Instance VellvmRun.Pa.
 #[local] Existing Instance EmitLLVM.Monad_Emit.
 

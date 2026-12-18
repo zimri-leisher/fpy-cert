@@ -6,7 +6,7 @@
 From Stdlib Require Import ZArith Bool Lia Reals Lra Eqdep_dec HexadecimalN.
 From Flocq Require Import Core IEEE754.Binary IEEE754.Bits.
 From Vellvm Require Import Floats IEEE754_extra Integers Syntax Semantics Semantics.VellvmFloats.
-From FpyCert Require Import Syntax Denote EmitLLVM.
+From FpyCert Require Import Syntax Denote EmitLLVM RelateFpyToLLVM.
 
 Local Open Scope Z_scope.
 

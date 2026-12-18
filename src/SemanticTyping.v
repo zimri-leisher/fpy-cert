@@ -31,7 +31,6 @@ Fixpoint syn_to_sem_ty (T : Ty) : SemTy :=
     | T_Top => interp_top
     | T_Bot => interp_bot
     | T_Or a b => interp_or (syn_to_sem_ty a) (syn_to_sem_ty b)
-    | T_Singleton base value => interp_singleton (syn_to_sem_ty base) value
     end.
 
 (* If t finishes with value v, then v has type ty*)

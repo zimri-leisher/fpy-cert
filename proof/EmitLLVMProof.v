@@ -1,4 +1,4 @@
-(** Proof of the statement at the end of [EmitLLVM]: the program which
+(** Proof of the statement at the end of [RelateFpyToLLVM]: the program which
     [emit_program] makes from a term does what the term does. *)
 
 From Stdlib Require Import ZArith String List Lia Bool.
@@ -6,7 +6,7 @@ From ExtLib Require Import Structures.Maps Structures.Monads.
 From ITree Require Import ITree ITreeFacts Basics.HeterogeneousRelations Eq.Rutt Eq.RuttFacts.
 From Vellvm Require Import Floats Integers Syntax Utils Params Semantics Interfaces.Memory ParamsV IPtrInfinite.
 From Vellvm Require Import Implementations.Memory Semantics.Libraries.
-From FpyCert Require Import VellvmRun Syntax State Denote EmitLLVM EmitLogic EmitTop.
+From FpyCert Require Import VellvmRun Syntax State Denote EmitLLVM RelateFpyToLLVM EmitLogic EmitTop.
 
 Import ListNotations ITreeNotations.
 Local Open Scope string_scope.

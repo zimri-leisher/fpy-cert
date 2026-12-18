@@ -42,7 +42,8 @@ a proof that the emitted LLVM IR is a bisimulation of the FpyE semantics up to a
 between the observable events and results. In addition, while FpyE has a simple, scalar static type
 system, I began work on a more advanced semantic type system \citep{timany2024},
 which will be useful for future versions of this language.
-Finally, I extracted the certified compiler to OCaml and benchmarked it against the real compiler
+Finally, I extracted the certified compiler to OCaml and benchmarked it against the real compiler.
+The results are available at \url{https://github.com/zimri-leisher/fpy-cert}.
 Work will continue on this project after
 class, because these results are useful to me professionally.
 \end{abstract}
@@ -50,8 +51,6 @@ class, because these results are useful to me professionally.
 \maketitle
 
 \section{Introduction}
-The problem you are addressing, why it matters, and a summary of your
-contributions.
 
 If a spacecraft must perform a maneuver but it is in a location that leaves it
 unable to communicate with human operators on the ground, a sequence, which is a
@@ -106,7 +105,7 @@ compilers choose to simply compile to this subset of C called Clight, meaning th
 need express their source language semantics in Clight semantics. However, this is not an option
 for Fpy, which must generate WebAssembly, which is not a supported codegen backend for CompCert.
 
-WebAssembly was chosen by NASA JPL as the supported bytecode for spacecraft scripting languages
+WebAssembly was chosen by the NASA JPL F Prime team as the supported bytecode for spacecraft scripting languages
 because of its sandboxing guarantees, wide support especially by LLVM IR, tooling, clean design,
 and the availability of off-the-shelf interpreters.
 
@@ -119,7 +118,7 @@ which show up in an operator's console. Fpy allows you to read these telemetry c
 make decisions based off of them, which can be very useful for automation, as most useful state of the
 spacecraft is encoded in telemetry channels.
 
-Fpy is a significantly simpler technical challenge, and the choice of a subset of Fpy's syntax and semantics (called FpyE)
+Fpy is a significantly simpler technical challenge than CompCert, and the choice of a subset of Fpy's syntax and semantics (called FpyE)
 further simplifies the problem to something achievable in a term. However, Fpy does present some
 challenges. Chiefly among then is how to represent side effects. Because Fpy is a scripting language,
 it's primary purpose is to create side effects, so any formalization of Fpy must take this into account.
@@ -148,7 +147,7 @@ its environment. This framework is general enough that it may be extended to sup
 all Fpy side effects.
 
 A second challenge is safe design. Fpy must be highly safe to use, as mistakes can doom a spacecraft mission.
-Beacuse FpyE is so simple, there is little danger involved, so I've taken safety to mean forcing exact, lossless casts only between numeric types.
+Beacuse FpyE is so simple, there is little danger involved, so I've taken safety to mean forcing exact, lossless casts only between numeric types, and panicing on arithmetic overflows.
 
 The primary reason I'm using Rocq is because of Vellvm \citep{beck2025}. Vellvm is a relatively complete semantics of LLVM IR in Rocq, which also
 uses interaction trees, making relations between FpyE and LLVM IR simple to state. Vellvm provides data structures representing
@@ -284,6 +283,21 @@ Inside of ITree continuations, the denotation uses the Rocq Stdlib, plus Vellvm'
 integer and float libraries (which are not necessarily specific to LLVM IR). The
 Vellvm float library in turn uses Flocq \citep{boldo2011}, a formalization of IEEE-754 floating
 point numbers.
+
+
+<section Semantics of addition>
+* Addition between two F64 values follows IEEE-754 standards
+* Addition between two Int values is arbitrary precision, and so is simply exactly the same as mathematical addition
+* Addition between two I64 values is like Int addition, only it will panic if the resulting value is not
+representable in I64
+<section Semantics of casting>
+Casting follows a simple principle: if the source value can be represented in the target type, then
+the cast succeeds and you get a new value in the target type corresponding to the source value.
+Othewise, a runtime panic occurs.
+<section Semantics of telemetry access>
+If a telemetry channel id is looked up that isn't in the telemetry channel context, a runtime panic occurs.
+Otherwise, the telemetry access evaluates to the value in the context, in the standard way.
+
 
 \paragraph{Interpretation of events}
 Once we have a program in terms of events and continuations, we can interpret
@@ -444,25 +458,34 @@ In addition, equivalence between source and generated code is proved via SMT rat
 This represents the only comparable space-domain-specific language with a formal semantics and certified compiler.
 
 
-PLEXIS \citep{dowek2010} is a NASA-designed language for this use case, but it takes a different language design approach.
+PLEXIL \citep{dowek2010} is a NASA-designed language for this use case, but it takes a different language design approach.
 It is a "synchronous" language which compiles to XML which is interpreted by an onboard "execution engine". As far as I can tell, it carries no proof of
 compiler correctness.
 
-There are a number of other tools which provide verification for flight software sequences:
-%* LADEE flight rule checker <doi.org/10.1007/978-3-030-64276-1_1>, 
-* RP-check https://ieeexplore.ieee.org/document/8396785 which I have worked with personally 
-* PRL flight rule checker https://arc.aiaa.org/doi/10.2514/6.2009-2033 
+%There are a number of other tools which provide verification for flight software sequences:
+%%* LADEE flight rule checker <doi.org/10.1007/978-3-030-64276-1_1>, 
+%* RP-check https://ieeexplore.ieee.org/document/8396785 which I have worked with personally 
+%* PRL flight rule checker https://arc.aiaa.org/doi/10.2514/6.2009-2033 
 
-* https://dl.acm.org/doi/10.1145/3839541
-* https://dl.acm.org/doi/10.1145/3676954
+%* https://dl.acm.org/doi/10.1145/3839541
+%* https://dl.acm.org/doi/10.1145/3676954
 
 \section{Conclusion and Future Work}
-What you learned, and what the next steps would be.
+Clearly, programming language theory and tools are ready to be used in developing domain-specific languages
+for the aerospace industry. With AI able to write correctness proofs for the compiler, it was very easy to 
+design the language I want, and have correctness fall out of it.
+
+In the future, I would like to finish as much Fpy syntax as reasonable. Once this compiler actually
+includes most Fpy features, I'm very excited to pull it into the real Fpy compiler and have people
+start using it. It may be that this ends up being a
+sort of intermediate representation for Fpy, and I just tack higher level compiler passes on top.
+In addition, I want to implement a semantic typing and subtyping system, including singleton types,
+which will be used to type expressions whose values are known at compile time.
 
 \section{Collaboration and AI Disclosure}
-Collaborators outside the course, and any generative AI tools used in
-the project and in writing this report, consistent with the syllabus.
-For groups, what each member contributed.
+I used AI only in the final sprint to finish this doc before submitting it (doing formatting, references, figures). Almost all of the coding I did myself,
+except for the parser stuff. I used AI a lot to learn Rocq but it was mostly me doing the typing, including for this doc.
+I wish I had left myself more time to make this a bit longer and nicer! Sorry! I'll keep on working on this though, and that's the whole point!
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{references}

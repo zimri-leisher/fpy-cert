@@ -2,7 +2,7 @@
 
 From Stdlib Require Import String List.
 From FpyCert Require Import Syntax State Denote FpyGrammar Lexer Parser ParserFacts.
-From FpyCert Require Import EmitLLVM EmitLLVMProof Compiler.
+From FpyCert Require Import EmitLLVM RelateFpyToLLVM EmitLLVMProof Compiler.
 
 (** If [compile] succeeds, its output is the text of a module which does what the program
     does, where the program is a term that the grammar derives from the source's tokens.
