@@ -1,9 +1,13 @@
 -R vellvm/src/rocq Vellvm
 -Q src FpyCert
 -Q proof FpyCert
+-Q extraction FpyCert
 
 src/Syntax.v
 src/Notation.v
+src/FpyGrammar.v
+src/Lexer.v
+src/Parser.v
 src/SyntacticTyping.v
 src/Integers.v
 src/State.v
@@ -12,11 +16,22 @@ src/Semantics.v
 src/Evaluate.v
 src/LLVMBuilder.v
 src/Codegen.v
+src/EmitLLVM.v
+src/Compiler.v
 src/Main.v
 proof/TypingFacts.v
 proof/SyntacticTypingFacts.v
+proof/ParserFacts.v
 proof/VellvmRun.v
 proof/VellvmMem.v
 proof/VellvmMem64.v
 proof/VellvmOps.v
 proof/Bits.v
+proof/EmitFloats.v
+proof/EmitEval.v
+proof/EmitLogic.v
+proof/EmitTerm.v
+proof/EmitTop.v
+proof/EmitLLVMProof.v
+proof/CompilerFacts.v
+extraction/Extract.v

@@ -1,0 +1,55 @@
+This is BibTeX, Version 0.99e (TeX Live 2026)
+Capacity: max_strings=200000, hash_size=200000, hash_prime=170003
+The top-level auxiliary file: main.aux
+The style file: ACM-Reference-Format.bst
+Reallocated singl_function (elt_size=4) to 100 items from 50.
+Reallocated singl_function (elt_size=4) to 100 items from 50.
+Reallocated wiz_functions (elt_size=4) to 6000 items from 3000.
+Database file #1: references.bib
+Reallocated singl_function (elt_size=4) to 100 items from 50.
+Reallocated wiz_functions (elt_size=4) to 9000 items from 6000.
+Reallocated glb_str_ptr (elt_size=4) to 20 items from 10.
+Reallocated global_strs (elt_size=200001) to 20 items from 10.
+Reallocated glb_str_end (elt_size=4) to 20 items from 10.
+Reallocated singl_function (elt_size=4) to 100 items from 50.
+You've used 17 entries,
+            6335 wiz_defined-function locations,
+            1658 strings with 21838 characters,
+and the built_in function-call counts, 19261 in all, are:
+= -- 2416
+> -- 581
+< -- 0
++ -- 198
+- -- 205
+* -- 1370
+:= -- 1819
+add.period$ -- 86
+call.type$ -- 17
+change.case$ -- 120
+chr.to.int$ -- 16
+cite$ -- 17
+duplicate$ -- 1753
+empty$ -- 1246
+format.name$ -- 257
+if$ -- 4642
+int.to.chr$ -- 3
+int.to.str$ -- 1
+missing$ -- 58
+newline$ -- 205
+num.names$ -- 120
+pop$ -- 634
+preamble$ -- 1
+purify$ -- 254
+quote$ -- 0
+skip$ -- 647
+stack$ -- 0
+substring$ -- 1473
+swap$ -- 170
+text.length$ -- 0
+text.prefix$ -- 0
+top$ -- 0
+type$ -- 434
+warning$ -- 0
+while$ -- 114
+width$ -- 0
+write$ -- 404

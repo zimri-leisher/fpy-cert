@@ -1,0 +1,2 @@
+# Telemetry channels: a number, then its type
+7 I64

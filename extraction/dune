@@ -1,0 +1,6 @@
+(include_subdirs unqualified)
+
+(executable
+ (name fpyc)
+ ; the extracted code has unused definitions
+ (flags (:standard -w -a)))

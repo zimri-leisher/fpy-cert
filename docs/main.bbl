@@ -1,0 +1,205 @@
+%%% -*-BibTeX-*-
+%%% Do NOT edit. File created by BibTeX with style
+%%% ACM-Reference-Format-Journals [18-Jan-2012].
+
+\begin{thebibliography}{17}
+
+%%% ====================================================================
+%%% NOTE TO THE USER: you can override these defaults by providing
+%%% customized versions of any of these macros before the \bibliography
+%%% command.  Each of them MUST provide its own final punctuation,
+%%% except for \shownote{} and \showURL{}.  The latter does
+%%% not use final punctuation, in order to avoid confusing it with
+%%% the Web address.
+%%%
+%%% To suppress output of a particular field, define its macro to expand
+%%% to an empty string, or better, \unskip, like this:
+%%%
+%%% \newcommand{\showURL}[1]{\unskip}   % LaTeX syntax
+%%%
+%%% \def \showURL #1{\unskip}           % plain TeX syntax
+%%%
+%%% ====================================================================
+
+\ifx \showCODEN    \undefined \def \showCODEN     #1{\unskip}     \fi
+\ifx \showISBNx    \undefined \def \showISBNx     #1{\unskip}     \fi
+\ifx \showISBNxiii \undefined \def \showISBNxiii  #1{\unskip}     \fi
+\ifx \showISSN     \undefined \def \showISSN      #1{\unskip}     \fi
+\ifx \showLCCN     \undefined \def \showLCCN      #1{\unskip}     \fi
+\ifx \shownote     \undefined \def \shownote      #1{#1}          \fi
+\ifx \showarticletitle \undefined \def \showarticletitle #1{#1}   \fi
+\ifx \showURL      \undefined \def \showURL       {\relax}        \fi
+% The following commands are used for tagged output and should be
+% invisible to TeX
+\providecommand\bibfield[2]{#2}
+\providecommand\bibinfo[2]{#2}
+\providecommand\natexlab[1]{#1}
+\providecommand\showeprint[2][]{arXiv:#2}
+\makeatletter
+\@ifundefined{NAT@parse@date}{}{\let\NAT@parse@date@orig\NAT@parse@date}
+\@ifundefined{NAT@parse@date}{}{\def\NAT@parse@date#1#2#3#4#5#6@@{\NAT@parse@date@orig#1#2#3#4#5#6@@\def\NAT@tempyear{0000}\def\NAT@tempexlab{{?}}\ifx\NAT@year\NAT@tempyear\ifx\NAT@exlab\NAT@tempexlab\def\NAT@date{[n.\,d.]}\else\edef\NAT@date{[n.\,d.]\NAT@exlab}\fi\fi}}
+\makeatother
+
+\bibitem[Balzano and Zak(2006)]%
+        {balzano2006}
+\bibfield{author}{\bibinfo{person}{V.~A. Balzano} {and} \bibinfo{person}{D. Zak}.} \bibinfo{year}{2006}\natexlab{}.
+\newblock \showarticletitle{Event-driven {James Webb Space Telescope} operations using on-board {JavaScripts}}. In \bibinfo{booktitle}{\emph{Advanced Software and Control for Astronomy}} \emph{(\bibinfo{series}{Proceedings of SPIE}, Vol.~\bibinfo{volume}{6274})}, \bibfield{editor}{\bibinfo{person}{Hilton Lewis} {and} \bibinfo{person}{Alan Bridger}} (Eds.). \bibinfo{publisher}{SPIE}, \bibinfo{address}{Bellingham, WA, USA}, \bibinfo{pages}{62740A}.
+\newblock
+\href{https://doi.org/10.1117/12.671403}{doi:\nolinkurl{10.1117/12.671403}}
+
+
+\bibitem[Beck et~al\mbox{.}(2025)]%
+        {beck2025}
+\bibfield{author}{\bibinfo{person}{Calvin Beck}, \bibinfo{person}{Hanxi Chen}, {and} \bibinfo{person}{Steve Zdancewic}.} \bibinfo{year}{2025}\natexlab{}.
+\newblock \showarticletitle{{Vellvm}: Formalizing the Informal {LLVM}}. In \bibinfo{booktitle}{\emph{NASA Formal Methods}} \emph{(\bibinfo{series}{Lecture Notes in Computer Science}, Vol.~\bibinfo{volume}{15682})}. \bibinfo{publisher}{Springer}, \bibinfo{address}{Cham}, \bibinfo{pages}{91--99}.
+\newblock
+\href{https://doi.org/10.1007/978-3-031-93706-4_6}{doi:\nolinkurl{10.1007/978-3-031-93706-4_6}}
+
+
+\bibitem[Bocchino et~al\mbox{.}(2022)]%
+        {bocchino2022}
+\bibfield{author}{\bibinfo{person}{Robert~L. Bocchino}, \bibinfo{person}{Jeffrey~W. Levison}, {and} \bibinfo{person}{Michael~D. Starch}.} \bibinfo{year}{2022}\natexlab{}.
+\newblock \showarticletitle{{FPP}: A Modeling Language for {F Prime}}. In \bibinfo{booktitle}{\emph{2022 IEEE Aerospace Conference}}. \bibinfo{publisher}{IEEE}, \bibinfo{address}{Big Sky, MT, USA}, \bibinfo{pages}{1--15}.
+\newblock
+\href{https://doi.org/10.1109/AERO53065.2022.9843754}{doi:\nolinkurl{10.1109/AERO53065.2022.9843754}}
+
+
+\bibitem[Boldo and Melquiond(2011)]%
+        {boldo2011}
+\bibfield{author}{\bibinfo{person}{Sylvie Boldo} {and} \bibinfo{person}{Guillaume Melquiond}.} \bibinfo{year}{2011}\natexlab{}.
+\newblock \showarticletitle{Flocq: A Unified Library for Proving Floating-Point Algorithms in {Coq}}. In \bibinfo{booktitle}{\emph{2011 IEEE 20th Symposium on Computer Arithmetic}}. \bibinfo{publisher}{IEEE}, \bibinfo{address}{T{\"u}bingen, Germany}, \bibinfo{pages}{243--252}.
+\newblock
+\href{https://doi.org/10.1109/ARITH.2011.40}{doi:\nolinkurl{10.1109/ARITH.2011.40}}
+
+
+\bibitem[Dowek et~al\mbox{.}(2010)]%
+        {dowek2010}
+\bibfield{author}{\bibinfo{person}{Gilles Dowek}, \bibinfo{person}{C{\'e}sar Mu{\~n}oz}, {and} \bibinfo{person}{Camilo Rocha}.} \bibinfo{year}{2010}\natexlab{}.
+\newblock \showarticletitle{Rewriting Logic Semantics of a Plan Execution Language}.
+\newblock \bibinfo{journal}{\emph{Electronic Proceedings in Theoretical Computer Science}}  \bibinfo{volume}{18} (\bibinfo{year}{2010}), \bibinfo{pages}{77--91}.
+\newblock
+\href{https://doi.org/10.4204/EPTCS.18.6}{doi:\nolinkurl{10.4204/EPTCS.18.6}}
+
+
+\bibitem[{F Prime Community}(2026)]%
+        {fpy2026}
+\bibfield{author}{\bibinfo{person}{{F Prime Community}}.} \bibinfo{year}{2026}\natexlab{}.
+\newblock \bibinfo{title}{{Fpy}: An Advanced Sequencing Language for {F Prime}}.
+\newblock \bibinfo{howpublished}{Software repository}.
+\newblock
+\urldef\tempurl%
+\url{https://github.com/fprime-community/fpy}
+\showURL{%
+\tempurl}
+\newblock
+\shownote{Accessed October 9, 2026}.
+
+
+\bibitem[Haas et~al\mbox{.}(2017)]%
+        {haas2017}
+\bibfield{author}{\bibinfo{person}{Andreas Haas}, \bibinfo{person}{Andreas Rossberg}, \bibinfo{person}{Derek~L. Schuff}, \bibinfo{person}{Ben~L. Titzer}, \bibinfo{person}{Michael Holman}, \bibinfo{person}{Dan Gohman}, \bibinfo{person}{Luke Wagner}, \bibinfo{person}{Alon Zakai}, {and} \bibinfo{person}{JF Bastien}.} \bibinfo{year}{2017}\natexlab{}.
+\newblock \showarticletitle{Bringing the Web up to Speed with {WebAssembly}}. In \bibinfo{booktitle}{\emph{Proceedings of the 38th ACM SIGPLAN Conference on Programming Language Design and Implementation}}. \bibinfo{publisher}{ACM}, \bibinfo{address}{New York, NY, USA}, \bibinfo{pages}{185--200}.
+\newblock
+\href{https://doi.org/10.1145/3062341.3062363}{doi:\nolinkurl{10.1145/3062341.3062363}}
+
+
+\bibitem[Jourdan et~al\mbox{.}(2012)]%
+        {jourdan2012}
+\bibfield{author}{\bibinfo{person}{Jacques-Henri Jourdan}, \bibinfo{person}{Fran{\c{c}}ois Pottier}, {and} \bibinfo{person}{Xavier Leroy}.} \bibinfo{year}{2012}\natexlab{}.
+\newblock \showarticletitle{Validating {LR(1)} Parsers}. In \bibinfo{booktitle}{\emph{Programming Languages and Systems}} \emph{(\bibinfo{series}{Lecture Notes in Computer Science}, Vol.~\bibinfo{volume}{7211})}. \bibinfo{publisher}{Springer}, \bibinfo{address}{Berlin, Heidelberg}, \bibinfo{pages}{397--416}.
+\newblock
+\href{https://doi.org/10.1007/978-3-642-28869-2_20}{doi:\nolinkurl{10.1007/978-3-642-28869-2_20}}
+
+
+\bibitem[Lattner and Adve(2004)]%
+        {lattner2004}
+\bibfield{author}{\bibinfo{person}{Chris Lattner} {and} \bibinfo{person}{Vikram Adve}.} \bibinfo{year}{2004}\natexlab{}.
+\newblock \showarticletitle{{LLVM}: A Compilation Framework for Lifelong Program Analysis \& Transformation}. In \bibinfo{booktitle}{\emph{International Symposium on Code Generation and Optimization (CGO 2004)}}. \bibinfo{publisher}{IEEE}, \bibinfo{address}{San Jose, CA, USA}, \bibinfo{pages}{75--86}.
+\newblock
+\href{https://doi.org/10.1109/CGO.2004.1281665}{doi:\nolinkurl{10.1109/CGO.2004.1281665}}
+
+
+\bibitem[Leroy(2009)]%
+        {leroy2009}
+\bibfield{author}{\bibinfo{person}{Xavier Leroy}.} \bibinfo{year}{2009}\natexlab{}.
+\newblock \showarticletitle{Formal Verification of a Realistic Compiler}.
+\newblock \bibinfo{journal}{\emph{Commun. ACM}} \bibinfo{volume}{52}, \bibinfo{number}{7} (\bibinfo{year}{2009}), \bibinfo{pages}{107--115}.
+\newblock
+\href{https://doi.org/10.1145/1538788.1538814}{doi:\nolinkurl{10.1145/1538788.1538814}}
+
+
+\bibitem[Muszynski et~al\mbox{.}(2023)]%
+        {muszynski2023}
+\bibfield{author}{\bibinfo{person}{Matt Muszynski}, \bibinfo{person}{Eric Ferguson}, {and} \bibinfo{person}{Steven Wissler}.} \bibinfo{year}{2023}\natexlab{}.
+\newblock \showarticletitle{The Evolution of Command and Sequencing at {JPL}: Origins and Flight Software Core Lineage}. In \bibinfo{booktitle}{\emph{2023 IEEE Aerospace Conference}}. \bibinfo{publisher}{IEEE}, \bibinfo{address}{Big Sky, MT, USA}, \bibinfo{pages}{1--19}.
+\newblock
+\href{https://doi.org/10.1109/AERO55745.2023.10115804}{doi:\nolinkurl{10.1109/AERO55745.2023.10115804}}
+
+
+\bibitem[{NASA Jet Propulsion Laboratory}(2026a)]%
+        {fprime2026}
+\bibfield{author}{\bibinfo{person}{{NASA Jet Propulsion Laboratory}}.} \bibinfo{year}{2026}\natexlab{a}.
+\newblock \bibinfo{title}{{F Prime} Overview}.
+\newblock
+\urldef\tempurl%
+\url{https://fprime.jpl.nasa.gov/overview/}
+\showURL{%
+\tempurl}
+\newblock
+\shownote{Accessed October 9, 2026}.
+
+
+\bibitem[{NASA Jet Propulsion Laboratory}(2026b)]%
+        {fprimeseq2026}
+\bibfield{author}{\bibinfo{person}{{NASA Jet Propulsion Laboratory}}.} \bibinfo{year}{2026}\natexlab{b}.
+\newblock \bibinfo{title}{Sequencing in {F Prime}}.
+\newblock
+\urldef\tempurl%
+\url{https://fprime.jpl.nasa.gov/v4.3.0/docs/user-manual/gds/seqgen/}
+\showURL{%
+\tempurl}
+\newblock
+\shownote{Accessed October 9, 2026}.
+
+
+\bibitem[Pottier and R{\'e}gis-Gianas(2026)]%
+        {menhir2026}
+\bibfield{author}{\bibinfo{person}{Fran{\c{c}}ois Pottier} {and} \bibinfo{person}{Yann R{\'e}gis-Gianas}.} \bibinfo{year}{2026}\natexlab{}.
+\newblock \bibinfo{title}{The {Menhir} Parser Generator}.
+\newblock
+\urldef\tempurl%
+\url{https://gallium.inria.fr/~fpottier/menhir/}
+\showURL{%
+\tempurl}
+\newblock
+\shownote{Accessed December 17, 2026}.
+
+
+\bibitem[Scott et~al\mbox{.}(2023)]%
+        {scott2023}
+\bibfield{author}{\bibinfo{person}{Ryan~G. Scott}, \bibinfo{person}{Mike Dodds}, \bibinfo{person}{Ivan Perez}, \bibinfo{person}{Alwyn~E. Goodloe}, {and} \bibinfo{person}{Robert Dockins}.} \bibinfo{year}{2023}\natexlab{}.
+\newblock \showarticletitle{Trustworthy Runtime Verification via Bisimulation (Experience Report)}.
+\newblock \bibinfo{journal}{\emph{Proceedings of the ACM on Programming Languages}} \bibinfo{volume}{7}, \bibinfo{number}{ICFP} (\bibinfo{year}{2023}), \bibinfo{pages}{305--321}.
+\newblock
+\href{https://doi.org/10.1145/3607841}{doi:\nolinkurl{10.1145/3607841}}
+
+
+\bibitem[Timany et~al\mbox{.}(2024)]%
+        {timany2024}
+\bibfield{author}{\bibinfo{person}{Amin Timany}, \bibinfo{person}{Robbert Krebbers}, \bibinfo{person}{Derek Dreyer}, {and} \bibinfo{person}{Lars Birkedal}.} \bibinfo{year}{2024}\natexlab{}.
+\newblock \showarticletitle{A Logical Approach to Type Soundness}.
+\newblock \bibinfo{journal}{\emph{J. ACM}} \bibinfo{volume}{71}, \bibinfo{number}{6}, Article \bibinfo{articleno}{40} (\bibinfo{year}{2024}), \bibinfo{numpages}{75}~pages.
+\newblock
+\href{https://doi.org/10.1145/3676954}{doi:\nolinkurl{10.1145/3676954}}
+
+
+\bibitem[Xia et~al\mbox{.}(2020)]%
+        {xia2020}
+\bibfield{author}{\bibinfo{person}{Li-yao Xia}, \bibinfo{person}{Yannick Zakowski}, \bibinfo{person}{Paul He}, \bibinfo{person}{Chung-Kil Hur}, \bibinfo{person}{Gregory Malecha}, \bibinfo{person}{Benjamin~C. Pierce}, {and} \bibinfo{person}{Steve Zdancewic}.} \bibinfo{year}{2020}\natexlab{}.
+\newblock \showarticletitle{Interaction Trees: Representing Recursive and Impure Programs in {Coq}}.
+\newblock \bibinfo{journal}{\emph{Proceedings of the ACM on Programming Languages}} \bibinfo{volume}{4}, \bibinfo{number}{POPL}, Article \bibinfo{articleno}{51} (\bibinfo{year}{2020}), \bibinfo{numpages}{32}~pages.
+\newblock
+\href{https://doi.org/10.1145/3371119}{doi:\nolinkurl{10.1145/3371119}}
+
+
+\end{thebibliography}

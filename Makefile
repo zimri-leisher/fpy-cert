@@ -9,9 +9,9 @@ VELLVM_TARGETS := rocq/Syntax.vo \
                   rocq/Semantics/Implementations/ParamsV.vo \
                   rocq/Semantics/Implementations/IPtrInfinite.vo
 
-.PHONY: all vellvm clean
+.PHONY: all vellvm fpyc clean
 
-all: vellvm Makefile.rocq
+all: vellvm Makefile.rocq src/FpyGrammar.v
 	$(MAKE) --no-print-directory -f Makefile.rocq
 
 vellvm:
@@ -21,7 +21,18 @@ vellvm:
 Makefile.rocq: _RocqProject
 	rocq makefile -f _RocqProject -o Makefile.rocq
 
+# The parser. Needs the opam packages menhir and coq-menhirlib, at the same version.
+src/FpyGrammar.v: src/FpyGrammar.vy
+	menhir --rocq $<
+
+# The standalone compiler, ./fpyc: src/Compiler.v extracted to OCaml. Needs dune.
+fpyc: vellvm Makefile.rocq src/FpyGrammar.v
+	$(MAKE) --no-print-directory -f Makefile.rocq extraction/Extract.vo
+	dune build --root extraction ./fpyc.exe
+	cp -f extraction/_build/default/fpyc.exe fpyc
+
 # Cleans this project only; vellvm's build is left alone.
 clean:
 	if [ -f Makefile.rocq ]; then $(MAKE) --no-print-directory -f Makefile.rocq clean; fi
-	rm -f Makefile.rocq Makefile.rocq.conf .Makefile.rocq.d
+	rm -f Makefile.rocq Makefile.rocq.conf .Makefile.rocq.d src/FpyGrammar.v fpyc
+	rm -rf extraction/ocaml extraction/_build

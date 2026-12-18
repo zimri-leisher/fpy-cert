@@ -1,0 +1,470 @@
+% CSE 590 final project report template, Fall 2026: PACMPL format
+% (acmart, acmsmall), the same as the proposal and midterm update templates.
+% Build: latexmk -pdf main.tex
+% Citations go in references.bib; cite with \citet{key} or \citep{key}.
+
+\documentclass[acmsmall,screen,nonacm]{acmart}
+
+\usepackage{fancyvrb}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+
+\citestyle{acmauthoryear}
+
+\begin{document}
+
+\title{A Certified Compiler for Fpy, a Spacecraft Sequencing Language}
+
+% One \author block per group member (up to three).
+\author{Zimri Leisher}
+\affiliation{%
+  \institution{University of Michigan}
+  \city{Ann Arbor}
+  \country{USA}}
+\email{zimri@umich.edu}
+
+\begin{abstract}
+A sequencing language is a language that automates commanding of a spacecraft.
+The burden on a sequencing language compiler is heavy: miscompilation could mean
+national embarassment or loss of life. But the tools of programming language
+theory are up to the task. A compiler which is proven to produce the correct
+code, otherwise known as a certified compiler, completely mitigates the risk of
+miscompilation \citep{leroy2009}.
+
+I present a small step towards a full certified compiler for
+Fpy, a spacecraft scripting language for the F Prime flight software framework
+\citep{fpy2026,fprime2026}. Fpy is a statically-typed language that compiles to LLVM IR \citep{lattner2004} and subsequently to WebAssembly \citep{haas2017}.
+Working on a subset of Fpy called FpyE, an
+expression language with side effects, I have developed a lexer and parser in Rocq
+using the Menhir parser generator \citep{menhir2026,jourdan2012}, a typed denotational
+semantics in Rocq using interaction trees \citep{xia2020}, a compiler from FpyE to LLVM IR, and 
+a proof that the emitted LLVM IR is a bisimulation of the FpyE semantics up to a correspondence
+between the observable events and results. In addition, while FpyE has a simple, scalar static type
+system, I began work on a more advanced semantic type system \citep{timany2024},
+which will be useful for future versions of this language.
+Finally, I extracted the certified compiler to OCaml and benchmarked it against the real compiler
+Work will continue on this project after
+class, because these results are useful to me professionally.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+The problem you are addressing, why it matters, and a summary of your
+contributions.
+
+If a spacecraft must perform a maneuver but it is in a location that leaves it
+unable to communicate with human operators on the ground, a sequence, which is a
+program written in a sequencing language, can execute on board and send the
+maneuver command at the right time.
+
+The simplest form of sequencing is linear, time-tagged sequences, such as
+SeqJSON, F Prime \texttt{.seq} format \citep{fprimeseq2026}, and SATF
+\citep{muszynski2023}. These languages can loosely can be represented as lists of
+$T \times C$, where $T$ is the set of epochs (space jargon for "moments in time")
+and $C$ is the set of actions available to the sequence. $C$ traditionally
+corresponds one-to-one with the actions available to the operator on the ground.
+The list is encoded in a binary form and uplinked to the spacecraft via radio,
+where it is saved in memory. On the spacecraft, a program called a
+\emph{sequencer} interprets the encoded sequence and executes the actions at
+their corresponding epochs. Due to implementation complexity, mission
+requirements and risk tolerances, this form of sequencing continues to be popular
+today.
+
+But as the space industry grows, the need for autonomy grows, motivating advanced
+sequencing languages \citep{muszynski2023}. Such languages have an abstract syntax
+tree rather than list, and support control flow, state, arithmetic, and
+spacecraft-specific features such as telemetry database access, flight rules and
+persistence checks. However, the complex features these languages support require
+complex implementation in the associated compilers and interpreters. There are
+several compounding factors: competitive pressure between companies pushes
+engineers to keep advanced sequencing languages closed source, short timelines
+and low risk tolerances result in technically inoptimal decision making and error
+prone development cycles, and a lack of compiler engineering expertise in the
+aerospace industry results in designs which do not take advantage of the latest
+in PL research. The list of companies that have developed sequencing languages is
+a list of all space companies, more or less. Organizations like SpaceX, JPL,
+other NASA centers, Relativity Space, Stoke Space, Rocket Lab, have all developed
+one or more sequencing languages\footnote{Some choose to reuse: the James Webb
+Space Telescope uses JavaScript \citep{balzano2006}}. This is clearly a
+particularly fertile ground for the birth of new DSLs. However, unlike most DSLs,
+these control spacecraft. The margin for error is very low, and failure could
+mean loss of billions of dollars, revolutionary scientific opportunities,
+national prestige, or even the lives of human astronauts.
+
+Given the multitude of difficulties faced by these sequencing languages, the task
+of designing a new one seems daunting. But by taking advantage of programming
+language theory to cleanly and carefully an open-source language, Fpy stands a
+chance. Using open-source tools and libraries such as Rocq, Vellvm, and Menhir,
+this project was able to quickly spin up a small but certifiably-correct compiler for
+the Fpy sequencing language, including an OCaml extraction.
+\section{Background}
+
+The state-of-the-art certified compiler is CompCert \citep{leroy2009}, which was manually proven
+correct in Rocq and compiles a subset of C to a variety of instruction sets. Many certified
+compilers choose to simply compile to this subset of C called Clight, meaning they only
+need express their source language semantics in Clight semantics. However, this is not an option
+for Fpy, which must generate WebAssembly, which is not a supported codegen backend for CompCert.
+
+WebAssembly was chosen by NASA JPL as the supported bytecode for spacecraft scripting languages
+because of its sandboxing guarantees, wide support especially by LLVM IR, tooling, clean design,
+and the availability of off-the-shelf interpreters.
+
+F Prime is a leading open source flight software framework, which includes both a C++ library for
+flight software components, and a systems modeling language called FPP \citep{bocchino2022}, which was an 
+inspiration for Fpy. FPP has almost no dynamic semantics and instead just generates C++ templates, which are subsequently
+filled in manually. FPP, among many things, lets you define telemetry channels that the spacecraft should have.
+Telemetry channels are just single data points that the spacecraft sends to the ground periodically,
+which show up in an operator's console. Fpy allows you to read these telemetry channels at runtime and
+make decisions based off of them, which can be very useful for automation, as most useful state of the
+spacecraft is encoded in telemetry channels.
+
+Fpy is a significantly simpler technical challenge, and the choice of a subset of Fpy's syntax and semantics (called FpyE)
+further simplifies the problem to something achievable in a term. However, Fpy does present some
+challenges. Chiefly among then is how to represent side effects. Because Fpy is a scripting language,
+it's primary purpose is to create side effects, so any formalization of Fpy must take this into account.
+
+I decided to model side effects as interaction trees \citep{xia2020}. Interaction
+trees are a ``coinductive variant of free monads'', which allow clean modeling of
+side effects, recursive programs, and even non-terminating programs
+\citep{xia2020}. Figure~\ref{fig:itree} shows their constructors. Some example
+side effects are
+arithmetic overflows and requests for telemetry data.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{itree.png}
+  \caption{The interaction tree constructors in Rocq \citep{xia2020}}
+  \Description{Rocq source of the coinductive type itree E R, with constructors
+    Ret (computation terminating with value r), Tau (silent transition with child
+    t), and Vis (visible event e yielding an answer in A).}
+  \label{fig:itree}
+\end{figure}
+
+Modeling the semantics in interaction trees will involve deciding on a parameter
+E, which is a type of "external interactions". E is unique to a particular
+language semantics, and defines the ways in which that language may interact with
+its environment. This framework is general enough that it may be extended to support
+all Fpy side effects.
+
+A second challenge is safe design. Fpy must be highly safe to use, as mistakes can doom a spacecraft mission.
+Beacuse FpyE is so simple, there is little danger involved, so I've taken safety to mean forcing exact, lossless casts only between numeric types.
+
+The primary reason I'm using Rocq is because of Vellvm \citep{beck2025}. Vellvm is a relatively complete semantics of LLVM IR in Rocq, which also
+uses interaction trees, making relations between FpyE and LLVM IR simple to state. Vellvm provides data structures representing
+the LLVM IR AST, and a denotational semantics plus interpretation of some events and syscalls for that AST.
+
+A final library that I pulled in was Menhir, which is a parser generator in Rocq. Similar to how the current Fpy compiler uses the Lark
+parser generator, which itself reads from a \texttt{.lark} file, Menhir reads FpyE's grammar from a \texttt{FpyGrammar.vy} file and generates a parser
+in Rocq.
+
+Once the certified compiler was written, I extracted it to OCaml using Rocq's built-in capability, adding a small
+hand-written wrapper on top for the CLI.
+
+
+% Technical sections: organize and title these as appropriate for your
+% project (design, definitions, theorems and proofs, survey, ...).
+\section{Technical Section}
+The project has three tasks:
+\begin{enumerate}
+  \item Define a typed operational semantics of FpyE
+  \item Implement a compiler from FpyE to LLVM IR
+  \item Prove that the semantics of FpyE are equivalent to the semantics of the
+    emitted LLVM IR
+\end{enumerate}
+
+\subsection{Syntax and Semantics of FpyE}
+The FpyE syntax is as follows:
+\begin{Verbatim}[frame=single,fontsize=\scriptsize]
+<program> ::= NEWLINE* <expr> NEWLINE*
+
+<expr>    ::= <sum>
+
+<sum>     ::= <sum> "+" <factor>               (* left associative *)
+            | <factor>
+
+<factor>  ::= "-" INT | "-" FLOAT              (* negative literal *)
+            | <atom>
+
+<atom>    ::= INT                              (* arbitrary-precision integer *)
+            | FLOAT                            (* 64-bit float *)
+            | "True" | "False"
+            | "unit"
+            | "tlm" "(" INT ")"                (* telemetry channel id *)
+            | <type> "(" <expr> ")"            (* cast *)
+            | "(" <expr> ")"
+
+<type>    ::= "unit" | "bool" | "Int" | "I64" | "F64"
+            | "Any"                            (* top *)
+            | "Never"                          (* bottom *)
+
+INT       ::= [1-9] ("_"? [0-9])*              (* decimal *)
+            | "0" ("_"? "0")*                  (* zero *)
+            | "0" [xX] ("_"? [0-9a-fA-F])+     (* hexadecimal *)
+
+FLOAT     ::= DIGITS EXP
+            | DIGITS? "." DIGITS EXP?
+
+DIGITS    ::= [0-9] ("_"? [0-9])*
+EXP       ::= [eE] [+-]? DIGITS
+NEWLINE   ::= "\r"? "\n"
+\end{Verbatim}
+
+\begin{center}
+  \small
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Notation} & \textbf{Meaning} \\
+    \midrule
+    \verb|<expr>|      & Nonterminal \\
+    \verb|INT|         & Terminal (lexical token) \\
+    \verb|"..."|       & Literal keyword or symbol \\
+    \verb|[a-z]|       & One character in the range \\
+    \verb|::=|         & "is defined as" \\
+    \verb+|+           & Alternative \\
+    \verb|X*|, \verb|X+|, \verb|X?| & Zero or more, one or more, optional \\
+    \verb|(* ... *)|   & Comment \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+
+\noindent
+This is lexed by a hand-written Rocq lexer, and parsed by a parser generated by Menhir.
+
+\subsubsection{Denotational semantics}
+Fpy's dynamic semantics are specified in two parts: a denotation in interaction
+trees of uninterpreted events, and an interpretation of a subset of these events
+in a host environment.
+
+\paragraph{Denotation in interaction trees}
+First, terms are denoted as interaction trees \citep{xia2020}. Interaction trees
+(ITrees) are a data structure which can model programs that send and receive
+values from some outside environment via events. You can define some events which
+the tree can emit, and the event constructors can take values to send to the
+environment. The events have ``return types'', and for each event you raise, you
+must specify a continuation function of a value of the return type, thus allowing
+you to handle values from the environment without knowing them ahead of time.
+
+In other words, events are observable to the outside system, and unobservable
+behavior must be implemented as a continuation on a value returned by an event. I
+think of the unobservable behavior inside of the continuation as a kind of
+``sub-semantics'', as it's really a second kind of denotational semantics inside
+the overall denotational semantics of ITrees.
+
+\paragraph{Events}
+There are a few groups of events that Fpy programs can raise currently:
+\begin{itemize}
+  \item Panic events
+    \begin{itemize}
+      \item \verb|Overflow| (\verb|void|): an operation would overflow the result type
+      \item \verb|Inexact| (\verb|void|): the source value of a cast is not representable in the target type
+      \item \verb|TlmNotFound| (\verb|Z -> void|): the program read a
+        telemetry channel which has no value
+    \end{itemize}
+  \item Host events
+    \begin{itemize}
+      \item \verb|GetTlm| (\verb|Z -> Value|): a request for the current value
+        of a telemetry channel
+    \end{itemize}
+  \item Ill-formed events
+    \begin{itemize}
+      \item \verb|TypeError| (\verb|string -> void|): an operand has a type
+        which the operation does not accept.
+    \end{itemize}
+\end{itemize}
+
+Note that, on their own, these events have no interpretation. This first step
+knows nothing about what these events actually do, beyond their input and output
+types. Also note that if the output type is void, then the continuation is dead
+code, because no value can be constructed of type void. So events that output
+void act to end the program.
+
+\paragraph{Sub-semantics of interaction trees}
+Inside of ITree continuations, the denotation uses the Rocq Stdlib, plus Vellvm's
+integer and float libraries (which are not necessarily specific to LLVM IR). The
+Vellvm float library in turn uses Flocq \citep{boldo2011}, a formalization of IEEE-754 floating
+point numbers.
+
+\paragraph{Interpretation of events}
+Once we have a program in terms of events and continuations, we can interpret
+these events in some host environment. At the moment, the only event that is
+interpreted is the GetTlm event. We'll use that as an example. Let $\Gamma$, the telemetry channel context, be a function
+from integer telemetry channel ids to \verb|option Value|. For an event
+\verb|G = (GetTlm z, continuation)|, where \verb|continuation : Value -> ITree|,
+if $\Gamma$\verb|[z] = Some v|, then we can replace \verb|G| with \verb|continuation v|.
+Otherwise, if $\Gamma$\verb|[z] = None|, we can replace \verb|G| with
+\verb|TlmNotFound z|.
+
+By this method, we can rewrite the program without any non-void events. At this
+point we should either have a single void event (must be just one because
+continuation must be empty), or the program returns a single value (meaning it
+successfully ran and evaluated to a value).
+
+\subsection{FpyE Compiler to LLVM IR}
+
+FpyE is simple enough that a single recursive visitor pattern pass on the AST 
+can collect enough information to directly emit LLVM IR. It runs in a monad
+which carries the next unused temporary.
+It emits function calls for things like panics or telemetry requests, which
+map to observable events in the FpyE ITree semantics.
+There isn't much else to say about it!
+
+\subsection{Prove FpyE compiler emits correct LLVM IR}
+In order to prove that the FpyE and LLVM IR are bisimulations, we need to relate
+the observable events 
+
+\begin{theorem}[Emitter correctness]
+   For every telemetry channel context $\Gamma$, term $t$ and program $p$,
+   if $\mathsf{emit\_program}\;\Gamma\;t = \mathsf{inr}\;p$ then
+   \[
+     \mathsf{rutt}\;\; E_{\Gamma,p}\;\; A_{\Gamma}\;\; R_{p}\;\;
+     \llbracket t \rrbracket_{\mathrm{Fpy}}\;\;
+     \llbracket p \rrbracket_{\mathrm{LLVM}} .
+   \]
+   \end{theorem}
+
+\begin{itemize}
+  \item $\llbracket t \rrbracket_{\mathrm{Fpy}}$ is $\mathsf{denote\_term}\;t$, the tree of Fpy events before any are handled.
+  \item $\llbracket p \rrbracket_{\mathrm{LLVM}}$ is $\mathsf{denote\_llvm}\;p$, Vellvm's interpretation of calling \texttt{@main} in $p$'s module, with external calls left as events.
+\end{itemize}
+
+$\mathsf{rutt}\;E\;A\;R$ is the largest relation on trees such that related
+trees, after finitely many silent steps on either side, either
+\begin{itemize}
+  \item both return values related by $R$, or
+  \item both raise events $e_1$, $e_2$ related by $E$, and their continuations
+    are related again for all answers $a_1$, $a_2$ with
+    $A\;e_1\;a_1\;e_2\;a_2$.
+\end{itemize}
+
+\section{Evaluation}
+The development of this project followed the proposal and midterm update pretty well.
+No major changes were made, the goal from the start was a certified compiler to LLVM IR of FpyE
+and that's what I made.
+
+Once the compiler was working, I was able to evaluate it alone and against the baseline compiler.
+
+\subsection{FpyE examples}
+
+Figures~\ref{fig:eval-values} and~\ref{fig:eval-errors} show example FpyE
+expressions and what they evaluate to under the reference semantics. Each
+expression is given as source text, parsed with \texttt{parse}, and run with
+\texttt{eval\_term} with a fuel of 100. In the telemetry environment used for
+these examples, channels 1, 2 and 3 hold \texttt{41 : I64}, \texttt{3.25 : F64}
+and \texttt{True : bool}, and no other channel has a value.
+
+% Both figures are generated by figures/render_eval.py, which runs the examples
+% in Rocq (figures/eval_examples.v) and draws what Rocq printed.
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.9\linewidth]{figures/eval-values.png}
+  \caption{FpyE expressions which evaluate to a value, with the value and its
+    type. \texttt{Int} has no bound, \texttt{I64} and \texttt{F64} are 64-bit
+    machine types, and \texttt{tlm(n)} reads telemetry channel \texttt{n}.}
+  \Description{A table of FpyE expressions and their results. For example,
+    9223372036854775807 + 1 evaluates to 9223372036854775808 : Int, 0.1 + 0.2
+    evaluates to 0.30000000000000004 : F64, Int(1e20) evaluates to
+    100000000000000000000 : Int, and tlm(1) + I64(1) evaluates to 42 : I64.}
+  \label{fig:eval-values}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.9\linewidth]{figures/eval-errors.png}
+  \caption{FpyE expressions which do not evaluate to a value. A \texttt{Panic}
+    ends the program at run time: an \texttt{I64} addition overflows, a cast
+    would change the value, or a telemetry channel has no value. An
+    \texttt{IllFormed} result is a type error. The last expression is rejected
+    by the parser.}
+  \Description{A table of FpyE expressions and their results. For example,
+    I64(9223372036854775807) + I64(1) gives Panic Overflow, Int(2.5) gives
+    Panic Inexact, tlm(9) + I64(1) gives Panic TlmNotFound 9, 1 + 2.0 gives
+    IllFormed TypeError "ill typed", and 1 + (2 gives a parse error.}
+  \label{fig:eval-errors}
+\end{figure}
+
+\subsection{Comparison with baseline Fpy compiler}
+Figure~\ref{fig:bench} compares the compile time of the extracted compiler with
+that of the baseline Fpy compiler's LLVM backend on the same sequences. A sequence of
+$n$ terms is a sum of \texttt{I64} telemetry reads and constants. Each compiler
+is run as a command, and the time is the median of 10 runs. The Fpy compiler
+takes 0.35\,s on one term, most of which is starting Python and loading the
+dictionary, and it rejects sums of more than 326 terms, where it reaches
+Python's recursion limit. The extracted compiler takes 1.5\,ms on one term and
+20\,ms on 326 terms. So at least for some smaller sequences, the extracted compiler may even be faster.
+
+
+% The data is measured by figures/bench.py, which writes figures/bench.dat.
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+        width=0.6\linewidth, height=0.38\linewidth,
+        xlabel={terms}, ylabel={compile time (s)},
+        legend pos=south east, legend cell align=left]
+      \addplot[black, mark=*, mark size=1.5pt]
+        table[x=n, y=fpyc] {figures/bench.dat};
+      \addplot[black, dashed, mark=square*, mark size=1.5pt, mark options=solid]
+        table[x=n, y=fpy] {figures/bench.dat};
+      \legend{extracted, baseline}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Compile time for a sum of $n$ terms. The baseline is the Fpy
+    compiler, which rejects sums of more than 326 terms.}
+  \Description{A log-log plot of compile time against the number of terms. The
+    extracted compiler takes 1.5 ms for 1 term and 7.5 s for 10,000 terms. The
+    Fpy compiler takes 0.35 s for 1 term and 0.5 s for 326 terms.}
+  \label{fig:bench}
+\end{figure}
+
+\subsection{Finding bugs in the baseline compiler}
+Because we have a verified source of truth, or an oracle, I was able to compare the result of compiling
+and running sequences on the old and new compiler to find bugs in the old one.
+While I didn't find any bugs that I didn't know about, this differential testing method did
+flag two existing issues:
+\begin{itemize}
+  \item The original Fpy compiler does not panic on \texttt{I64} overflow, instead it wraps, which is unsafe
+  \item The original Fpy compiler can change the value of a number when casting it (through truncation or saturation), which is unsafe
+\end{itemize}
+
+The right solution to both of these problems is ``unsafe'' arithmetic and casting operations, which
+explicitly opt-in to wrapping, truncation or saturation. This is how Rust does it.
+
+\section{Related Work}
+Formal methods have numerous obvious applications throughout aerospace, although historically the specific tools of programming language theory
+have seen comparatively less use.
+
+Of the modern domain-specific languages that have been designed for aerospace use cases, few have formal semantics, 
+and as far as I can tell only one has a certified compiler.
+
+CopilotVerifier \citep{scott2023} is a NASA/Galois collaboration that verifies code generated to monitor safety-critical solutions.
+The code is written in a language called Copilot, which compiles to C99. Like Fpy, they also verify at the level of LLVM IR, albeit using a symbolic 
+execution library called Crucible.
+In addition, equivalence between source and generated code is proved via SMT rather than a proof-assistant language.
+This represents the only comparable space-domain-specific language with a formal semantics and certified compiler.
+
+
+PLEXIS \citep{dowek2010} is a NASA-designed language for this use case, but it takes a different language design approach.
+It is a "synchronous" language which compiles to XML which is interpreted by an onboard "execution engine". As far as I can tell, it carries no proof of
+compiler correctness.
+
+There are a number of other tools which provide verification for flight software sequences:
+%* LADEE flight rule checker <doi.org/10.1007/978-3-030-64276-1_1>, 
+* RP-check https://ieeexplore.ieee.org/document/8396785 which I have worked with personally 
+* PRL flight rule checker https://arc.aiaa.org/doi/10.2514/6.2009-2033 
+
+* https://dl.acm.org/doi/10.1145/3839541
+* https://dl.acm.org/doi/10.1145/3676954
+
+\section{Conclusion and Future Work}
+What you learned, and what the next steps would be.
+
+\section{Collaboration and AI Disclosure}
+Collaborators outside the course, and any generative AI tools used in
+the project and in writing this report, consistent with the syllabus.
+For groups, what each member contributed.
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
