@@ -1,3 +1,4 @@
+From Stdlib Require Import String List.
 From ExtLib Require Import Structures.Monads Data.Monads.OptionMonad.
 From FpyCert Require Import Syntax State.
 Import MonadNotation.
@@ -10,6 +11,12 @@ Definition bin_op_result_type (op : BinOp) (t1 t2 : Ty) : option Ty :=
         | T_F64, T_F64 => Some T_F64
         | T_I64, T_I64 => Some T_I64
         | _, _ => None
+    end.
+
+Fixpoint no_dup_names (xs : list string) : bool :=
+    match xs with
+    | nil => true
+    | x :: xs' => negb (existsb (String.eqb x) xs') && no_dup_names xs'
     end.
 
 Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
@@ -25,6 +32,63 @@ Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
         bin_op_result_type op lhs_type rhs_type
     | t_tlm_ident i => ctx i
     | t_cast ty tm => Some ty
+    | t_struct ms =>
+        if no_dup_names (map snd ms) then
+            fs <- (
+                fix members ms :=
+                    match ms with
+                    | nil => Some nil
+                    | (tm, x) :: ms' =>
+                        ty <- type_of ctx tm ;;
+                        fs <- members ms' ;;
+                        Some ((ty, x) :: fs)
+                    end
+            ) ms ;;
+            Some (T_Struct fs)
+        else None
+    | t_array es =>
+        let len := length es in
+        ty <- (
+            fix element_type es :=
+                match es with
+                | nil => None
+                | tm :: nil => type_of ctx tm
+                | tm :: es' =>
+                    ty_of_es' <- element_type es' ;;
+                    ty_of_tm <- type_of ctx tm ;;
+                    if Ty_eq_dec ty_of_es' ty_of_tm then
+                        Some ty_of_es'
+                    else
+                        None
+                end
+                
+        ) es ;;
+        Some (T_Array (ty, len))
+    | t_struct_elim tm name =>
+        match type_of ctx tm with
+        | Some (T_Struct members) =>
+            ty <- (
+                fix find_name ms :=
+                    match ms with
+                    | nil => None
+                    | (ty, nm) :: ms' =>
+                        if String.eqb nm name then
+                            Some ty
+                        else
+                            find_name ms'
+                    end
+            ) members ;;
+            Some ty
+        | _ => None
+        end
+    | t_array_elim tm idx_tm =>
+        match type_of ctx idx_tm with
+        | Some T_I64 => match type_of ctx tm with
+            | Some (T_Array (el_ty, len)) => Some el_ty
+            | _ => None
+            end
+        | _ => None
+        end
     end.
 
 
@@ -52,6 +116,23 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
     | ST_Cast :
         forall ty tm,
         syn_typed ctx (t_cast ty tm) ty
+    | ST_Struct :
+        forall ms fs,
+        (* no duplicate member names *)
+        NoDup (map snd ms) ->
+        (* type names same as term names *)
+        map snd ms = map snd fs ->
+        (* terms are typed correctly *)
+        Forall2 (syn_typed ctx) (map fst ms) (map fst fs) ->
+        syn_typed ctx (t_struct ms) (T_Struct fs)
+    | ST_Array :
+        forall el_ty member_tms,
+        member_tms <> nil ->
+        Forall (fun tm => syn_typed ctx tm el_ty) member_tms ->
+        syn_typed ctx (t_array member_tms) (T_Array (el_ty, length member_tms))
+    | ST_StructElim :
+        forall 
+
     .
 
 Definition type_checking_sound : Prop := forall ctx term ty,

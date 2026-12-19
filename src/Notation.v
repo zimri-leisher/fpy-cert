@@ -42,7 +42,6 @@ Notation "'bool'" := T_Bool (in custom fpy_type at level 0) : fpy_scope.
 Notation "'Int'" := T_Int (in custom fpy_type at level 0) : fpy_scope.
 Notation "'I64'" := T_I64 (in custom fpy_type at level 0) : fpy_scope.
 Notation "'F64'" := T_F64 (in custom fpy_type at level 0) : fpy_scope.
-Notation "X | Y" := (T_Or X Y) (in custom fpy_type at level 99, left associativity) : fpy_scope.
 Notation "'Any'" := T_Top (in custom fpy_type at level 0) : fpy_scope.
 Notation "'Never'" := T_Bot (in custom fpy_type at level 0) : fpy_scope.
 
