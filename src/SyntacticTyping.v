@@ -7,7 +7,6 @@ Open Scope monad_scope.
 
 Definition bin_op_result_type (op : BinOp) (t1 t2 : Ty) : option Ty :=
     match t1, t2 with
-        | T_Int, T_Int => Some T_Int
         | T_F64, T_F64 => Some T_F64
         | T_I64, T_I64 => Some T_I64
         | _, _ => None
@@ -19,11 +18,17 @@ Fixpoint no_dup_names (xs : list string) : bool :=
     | x :: xs' => negb (existsb (String.eqb x) xs') && no_dup_names xs'
     end.
 
+(* type of the first member called [x] *)
+Fixpoint field_ty (fs : list (Ty * name)) (x : name) : option Ty :=
+    match fs with
+    | nil => None
+    | (ty, nm) :: fs' => if String.eqb nm x then Some ty else field_ty fs' x
+    end.
+
 Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
     match t with
     | t_unit => Some T_Unit
     | t_bool _ => Some T_Bool
-    | t_int _ => Some T_Int
     | t_f64 _ => Some T_F64
     | t_i64 _ => Some T_I64
     | t_bin_op op lhs rhs => 
@@ -64,21 +69,9 @@ Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
                 
         ) es ;;
         Some (T_Array (ty, len))
-    | t_struct_elim tm name =>
+    | t_struct_elim tm x =>
         match type_of ctx tm with
-        | Some (T_Struct members) =>
-            ty <- (
-                fix find_name ms :=
-                    match ms with
-                    | nil => None
-                    | (ty, nm) :: ms' =>
-                        if String.eqb nm name then
-                            Some ty
-                        else
-                            find_name ms'
-                    end
-            ) members ;;
-            Some ty
+        | Some (T_Struct members) => field_ty members x
         | _ => None
         end
     | t_array_elim tm idx_tm =>
@@ -97,8 +90,6 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
         syn_typed ctx t_unit T_Unit
     | ST_Bool :
         forall b, syn_typed ctx (t_bool b) T_Bool
-    | ST_Int :
-        forall z, syn_typed ctx (t_int z) T_Int
     | ST_I64 :
         forall z, syn_typed ctx (t_i64 z) T_I64
     | ST_F64 :
@@ -131,8 +122,15 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
         Forall (fun tm => syn_typed ctx tm el_ty) member_tms ->
         syn_typed ctx (t_array member_tms) (T_Array (el_ty, length member_tms))
     | ST_StructElim :
-        forall 
-
+        forall tm x fs ty,
+        syn_typed ctx tm (T_Struct fs) ->
+        field_ty fs x = Some ty ->
+        syn_typed ctx (t_struct_elim tm x) ty
+    | ST_ArrayElim :
+        forall tm idx_tm el_ty len,
+        syn_typed ctx idx_tm T_I64 ->
+        syn_typed ctx tm (T_Array (el_ty, len)) ->
+        syn_typed ctx (t_array_elim tm idx_tm) el_ty
     .
 
 Definition type_checking_sound : Prop := forall ctx term ty,

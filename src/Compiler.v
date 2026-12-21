@@ -57,7 +57,6 @@ Definition show_rep (r : Rep) : string :=
     match r with
     | R_Unit => "unit"
     | R_Bool => "bool"
-    | R_Int w => "Int, as i" ++ show_N (Npos w)
     | R_I64 => "I64"
     | R_F64 => "F64"
     end.

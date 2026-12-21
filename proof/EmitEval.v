@@ -36,43 +36,6 @@ Proof.
     intros * H. apply signed_repr. unfold min_signed, max_signed. rewrite half_modulus_pow. unfold fits in H. lia.
 Qed.
 
-Lemma fits_mono : forall w w' z, (w <= w')%positive -> fits w z -> fits w' z.
-Proof.
-    unfold fits. intros * Hw H.
-    assert (2 ^ (Z.pos w - 1) <= 2 ^ (Z.pos w' - 1)) by (apply Z.pow_le_mono_r; lia). lia.
-Qed.
-
-Lemma fits_add : forall w1 w2 z1 z2, fits w1 z1 -> fits w2 z2 -> fits (Pos.max w1 w2 + 1) (z1 + z2).
-Proof.
-    intros * H1 H2.
-    apply (fits_mono _ (Pos.max w1 w2)) in H1; [| lia]. apply (fits_mono _ (Pos.max w1 w2)) in H2; [| lia].
-    unfold fits in *. set (w := Pos.max w1 w2) in *.
-    replace (Z.pos (w + 1) - 1) with (1 + (Z.pos w - 1)) by lia.
-    rewrite Z.pow_add_r by lia. change (2 ^ 1) with 2. lia.
-Qed.
-
-Lemma fits_int_width : forall z, fits (int_width z) z.
-Proof.
-    intros. unfold fits, int_width.
-    assert (H : forall a, 0 < a -> a <= 2 ^ (Z.pos (Z.to_pos (1 + Z.log2_up a)) - 1)).
-    { intros a Ha. pose proof (Z.log2_up_nonneg a). rewrite Z2Pos.id by lia.
-      replace (1 + Z.log2_up a - 1) with (Z.log2_up a) by lia. apply Z.log2_log2_up_spec. exact Ha. }
-    destruct (Z.ltb_spec z 0).
-    - specialize (H (- z) ltac:(lia)). lia.
-    - specialize (H (z + 1) ltac:(lia)). lia.
-Qed.
-
-(** Truncating only looks at the low bits, so it doesn't matter if the operand is signed. *)
-Lemma repr_unsigned_signed : forall w w' (x : @bit_int w), (w' <= w)%positive ->
-    @Integers.repr w' (Integers.unsigned x) = Integers.repr (Integers.signed x).
-Proof.
-    intros * Hw. apply eqm_samerepr. unfold eqm.
-    apply (eqmod_divides (@Integers.modulus w)).
-    - apply eqmod_sym. apply eqm_signed_unsigned.
-    - rewrite !modulus_def, !two_power_pos_equiv.
-      exists (2 ^ (Z.pos w - Z.pos w')). rewrite <- Z.pow_add_r by lia. f_equal. lia.
-Qed.
-
 (** ** Operations *)
 
 (* The width check of a binary operation *)
@@ -118,19 +81,6 @@ Lemma eval_eq_bool : forall a b, eval_icmp false LLVMAst.Eq (dvB a) (dvB b) = ra
 Proof.
     intros a b. unfold dvB at 1 2.
     destruct a, b; cbv iota; rewrite eval_eq; f_equal; f_equal; vm_compute; reflexivity.
-Qed.
-
-Lemma eval_sext : forall w w' (x : @Integers.bit_int w), (w < w')%positive ->
-    convert_pure Sext (DTYPE_I w) (dvI w x) (DTYPE_I w') = raise_ret (dvI w' (Integers.repr (Integers.signed x))).
-Proof.
-    intros * H. apply Pos.ltb_lt in H. cbn. unfold convert_pure_base. rewrite Pos.eqb_refl, H. reflexivity.
-Qed.
-
-Lemma eval_trunc : forall w w' (x : @Integers.bit_int w), (w' < w)%positive ->
-    convert_pure (Trunc false false) (DTYPE_I w) (dvI w x) (DTYPE_I w') = raise_ret (dvI w' (Integers.repr (Integers.signed x))).
-Proof.
-    intros * H. rewrite <- repr_unsigned_signed by lia. apply Pos.ltb_lt in H.
-    cbn. unfold convert_pure_base. rewrite Pos.eqb_refl, H. reflexivity.
 Qed.
 
 Lemma eval_sitofp : forall (x : @Integers.bit_int 64),

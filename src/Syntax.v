@@ -6,7 +6,6 @@ Definition name : Set := string.
 Inductive Ty : Set :=
     | T_Unit : Ty
     | T_Bool : Ty
-    | T_Int : Ty
     | T_F64 : Ty
     | T_I64 : Ty
     | T_Top : Ty
@@ -29,7 +28,6 @@ Variant BinOp : Set :=
 Inductive Term : Set :=
     | t_unit : Term
     | t_bool : bool -> Term
-    | t_int : Z -> Term
     | t_f64 : float -> Term
     | t_i64 : @bit_int 64 -> Term
     | t_bin_op : BinOp -> Term -> Term -> Term
@@ -44,7 +42,6 @@ Inductive Term : Set :=
 Inductive is_value : Term -> Prop :=
     | v_unit : is_value t_unit
     | v_bool : forall b, is_value (t_bool b)
-    | v_int : forall z, is_value (t_int z)
     | v_f64 : forall f, is_value (t_f64 f)
     | v_i64 : forall x, is_value (t_i64 x)
     | v_struct : forall ms, Forall is_value (map fst ms) -> is_value (t_struct ms)

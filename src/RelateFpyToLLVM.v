@@ -21,7 +21,6 @@ Definition dtyp_of_rep (r : Rep) : dtyp :=
     match r with
     | R_Unit => DTYPE_Void
     | R_Bool => DTYPE_I 1
-    | R_Int w => DTYPE_I w
     | R_I64 => DTYPE_I 64
     | R_F64 => DTYPE_FP FP_double
     end.
@@ -37,8 +36,6 @@ Variant value_rel : Rep -> Value -> dvalue -> Prop :=
         value_rel R_Unit v_unit (DVALUE_Base DVALUE_None)
     | VR_Bool :
         forall b, value_rel R_Bool (v_bool b) (DVALUE_Base (DVALUE_I 1 (if b then Integers.one else Integers.zero)))
-    | VR_Int :
-        forall w x, value_rel (R_Int w) (v_int (Integers.signed x)) (DVALUE_Base (DVALUE_I w x))
     | VR_I64 :
         forall x, value_rel R_I64 (v_i64 x) (DVALUE_Base (DVALUE_I 64 x))
     | VR_F64 :

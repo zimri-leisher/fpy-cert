@@ -57,9 +57,6 @@ Proof. intros * [-> | [H H']]; [reflexivity |]. rewrite !nan_f64_to_int by assum
 Lemma value_rel_bool : forall b, value_rel R_Bool (v_bool b) (dvB b).
 Proof. intros []; [exact (VR_Bool true) | exact (VR_Bool false)]. Qed.
 
-Lemma value_rel_int : forall w z, fits w z -> value_rel (R_Int w) (v_int z) (dvI w (Integers.repr z)).
-Proof. intros * H. pose proof (VR_Int w (Integers.repr z)) as V. rewrite signed_repr_fits in V by exact H. exact V. Qed.
-
 (** ** Sequences of instructions *)
 
 Section Terms.
@@ -216,21 +213,6 @@ Section Terms.
 
     (** *** The emitter's helper functions *)
 
-    Lemma emits_widen : forall A B from to e (x : @Integers.bit_int from) (k : exp typ -> Emit A) (t : itree AllE B) n env Q,
-        (from <= to)%positive ->
-        has n env (Some (DTYPE_I from : dtyp)) e (dvI from x) ->
-        (forall a n' env', n <= n' -> agree n env env' ->
-            has n' env' (Some (DTYPE_I to : dtyp)) a (dvI to (Integers.repr (Integers.signed x))) -> emits (k a) t n' env' Q) ->
-        emits (bind (emit_widen from to e) k) t n env Q.
-    Proof.
-        intros * Hw He Hk. unfold emit_widen. destruct (Pos.ltb_spec from to).
-        - eapply emits_op.
-          + eapply has_conv; [apply typ_to_dtyp_I | apply typ_to_dtyp_I | exact He | apply eval_sext; assumption].
-          + intros a env' Ha Hx. apply (Hk a (n + 1) env'); [lia | exact Ha | apply Hx].
-        - assert (from = to) by lia. subst to. apply emits_ret_bind.
-          apply (Hk e n env); [lia | apply agree_refl |]. rewrite Integers.repr_signed. exact He.
-    Qed.
-
     (* What is known about the result of a term *)
     Definition repr_ok (v : Value) (re : Rep * exp typ) (n : Z) (env : locals) : Prop :=
         exists d, value_rel (fst re) v d /\
@@ -253,15 +235,6 @@ Section Terms.
         inversion Hv1; subst; inversion Hv2; subst; try apply emits_error;
           specialize (He1 ltac:(discriminate)); specialize (He2 ltac:(discriminate)); cbn [dtyp_of_rep] in *;
           unfold denote_bin_op; cbn [eval_bin_op val_term emit_add].
-        - (* Int *)
-          eapply emits_widen; [| exact He1 |]; [lia |]. intros a n1 env1 Hn1 Ha1 Hwa. shift n1 Ha1.
-          eapply emits_widen; [| exact He2 |]; [lia |]. intros b n2 env2 Hn2 Ha2 Hwb. shift n2 Ha2.
-          op has_ibinop eval_add as sum Hsum.
-          eapply emits_result; [| apply Hsum].
-          pose proof (signed_fits _ x) as Hx. pose proof (signed_fits _ x0) as Hy.
-          rewrite Integers.add_signed, !signed_repr_fits
-            by first [ eapply fits_mono; [| exact Hx]; lia | eapply fits_mono; [| exact Hy]; lia ].
-          apply value_rel_int, fits_add; assumption.
         - (* I64 *)
           op has_ibinop eval_add as sum Hsum.
           op has_icmp eval_slt as less Hless.
@@ -334,27 +307,6 @@ Section Terms.
     Lemma inexact_vis : exists k', denote_op_result OpInexact ≈ Vis (inl1 (inl1 Inexact)) k'.
     Proof. eexists. cbn. unfold ITree.trigger. rewrite Eqit.bind_vis. reflexivity. Qed.
 
-    Lemma emits_int_to_i64 : forall w (x : @Integers.bit_int w) e n env,
-        has n env (Some (DTYPE_I w : dtyp)) e (dvI w x) ->
-        emits (emit_cast T_I64 (R_Int w) e) (denote_cast T_I64 (v_int (Integers.signed x))) n env repr_ok.
-    Proof.
-        intros * He. unfold denote_cast. cbn [emit_cast eval_cast val_term].
-        pose proof (signed_fits _ x) as Hx.
-        destruct (Pos.leb_spec w 64).
-        - eapply emits_widen; [| exact He |]; [assumption |]. intros i n1 env1 Hn1 Ha1 Hi.
-          rewrite int_to_i64_fits by (eapply fits_mono; eassumption).
-          eapply emits_result; [apply VR_I64 | exact Hi].
-        - conv eval_trunc as i Hi.
-          eapply emits_widen; [| apply Hi |]; [lia |]. intros back n1 env1 Hn1 Ha1 Hback. shift n1 Ha1.
-          op has_icmp eval_eq as ok Hok.
-          pose proof (signed_fits _ (@Integers.repr 64 (Integers.signed x))) as Hi64.
-          rewrite signed_repr_fits in Hok by (eapply fits_mono; [| exact Hi64]; lia).
-          unfold int_to_i64.
-          check ER_Inexact Hok E.
-          + eapply emits_result; [apply VR_I64 | apply Hi].
-          + apply inexact_vis.
-    Qed.
-
     Lemma emits_f64_to_i64_cast : forall f f' e n env,
         same_f64 f f' ->
         has n env (Some (DTYPE_FP FP_double : dtyp)) e (dvD f') ->
@@ -378,56 +330,22 @@ Section Terms.
         - destruct (f64_to_int f') as [z' |]; [rewrite Hcast |]; apply inexact_vis.
     Qed.
 
-    Lemma emits_f64_to_int_cast : forall f f' e n env,
-        same_f64 f f' ->
-        has n env (Some (DTYPE_FP FP_double : dtyp)) e (dvD f') ->
-        emits (emit_cast T_Int R_F64 e) (denote_cast T_Int (v_f64 f)) n env repr_ok.
-    Proof.
-        intros * Hf He. unfold denote_cast. cbn [emit_cast eval_cast val_term].
-        rewrite (f64_to_int_same Hf).
-        pose proof (f64_to_int_correct f') as Hcast.
-        apply emits_f64_in_i64 with (f := f'); [exact He |]. intros in_range n1 env1 Hn1 Ha1 Hr. shift n1 Ha1.
-        apply emits_f64_to_i64 with (f := f'); [exact He |]. intros i same di ds n2 env2 Hn2 Ha2 Hi Hs Hspec. shift n2 Ha2.
-        cbv beta iota.
-        op has_fcmp (eval_fcmp_ordered FOgt Integers.Cgt) as gt Hgt.
-        op has_fcmp (eval_fcmp_ordered FOlt Integers.Clt) as lt Hlt.
-        op has_ibinop eval_and as fin Hfin.
-        change (Float.cmp Integers.Cgt f' (f64_inf true) && Float.cmp Integers.Clt f' (f64_inf false))%bool
-          with (finite f') in Hfin.
-        select Hr Hs Hfin as ok Hok.
-        assert (Hok' : (if in_i64 f' then ds else dvB (finite f')) = dvB (if in_i64 f' then round_trips f' else finite f')).
-        { destruct (in_i64 f'); [| reflexivity]. destruct (Hspec eq_refl) as (z & _ & _ & _ & ->). reflexivity. }
-        rewrite Hok' in Hok.
-        check ER_Inexact Hok E; rewrite E in Hcast; rewrite Hcast.
-        - assert (Hz : exists z, ZofB 53 1024 f' = Some z /\ fits 1025 z).
-          { unfold fits. change (Z.pos 1025 - 1) with 1024. destruct (in_i64 f') eqn:Hin.
-            - destruct (in_i64_ZofB f' Hin) as (z & Hz & Hrange). exists z. split; [exact Hz |].
-              assert (2 ^ 63 <= 2 ^ 1024) by (apply Z.pow_le_mono_r; lia). lia.
-            - destruct (finite_ZofB f' E) as (z & Hz & Hrange). exists z. split; [exact Hz |]. lia. }
-          destruct Hz as (z & Hz & Hfits). rewrite Hz.
-          conv eval_fptosi as j Hj.
-          eapply emits_result; [apply value_rel_int, Hfits | apply Hj].
-        - apply inexact_vis.
-    Qed.
-
-    Lemma emits_int_to_f64 : forall w (x : @Integers.bit_int w) e n env,
-        has n env (Some (DTYPE_I w : dtyp)) e (dvI w x) ->
-        emits (emit_cast T_F64 (R_Int w) e) (denote_cast T_F64 (v_int (Integers.signed x))) n env repr_ok.
+    Lemma emits_i64_to_f64 : forall (x : @Integers.bit_int 64) e n env,
+        has n env (Some (DTYPE_I 64 : dtyp)) e (dvI 64 x) ->
+        emits (emit_cast T_F64 R_I64 e) (denote_cast T_F64 (v_i64 x)) n env repr_ok.
     Proof.
         intros * He. unfold denote_cast. cbn [emit_cast eval_cast val_term].
-        destruct (Pos.leb_spec w 64); [| apply emits_error].
-        assert (Hz : fits 64 (Integers.signed x)) by (eapply fits_mono; [| apply signed_fits]; assumption).
+        pose proof (signed_fits 64 x) as Hz.
         set (z := Integers.signed x) in *.
-        eapply emits_widen; [| exact He |]; [assumption |]. intros i n1 env1 Hn1 Ha1 Hi. fold z in Hi.
-        conv eval_sitofp as f Hf. rewrite signed_repr_fits in Hf by exact Hz.
+        conv eval_sitofp as f Hf. fold z in Hf.
         op has_fcmp (eval_fcmp_ordered FOlt Integers.Clt) as in_range Hr.
         destruct (eval_fptosi_any 64 (f64_of_Z z)) as (db & Hdb & Hdb').
         conv Hdb as back Hback.
-        assert (Hsame : exists ds, eval_icmp false LLVMAst.Eq db (dvI 64 (Integers.repr z)) = raise_ret ds /\
-                          forall x, db = dvI 64 x -> ds = dvB (Integers.signed x =? z)).
+        assert (Hsame : exists ds, eval_icmp false LLVMAst.Eq db (dvI 64 x) = raise_ret ds /\
+                          forall y, db = dvI 64 y -> ds = dvB (Integers.signed y =? z)).
         { destruct Hdb' as [-> | [y ->]].
           - eexists. split; [reflexivity | intros y E; discriminate].
-          - eexists. split; [apply eval_eq |]. rewrite signed_repr_fits by exact Hz.
+          - eexists. split; [apply eval_eq |].
             intros y' E. assert (y = y') by (injection E; intros E'; apply (inj_pair2_eq_dec _ Pos.eq_dec) in E'; exact E').
             subst y'. reflexivity. }
         destruct Hsame as (ds & Hds & Hds').
@@ -455,16 +373,12 @@ Section Terms.
     Proof.
         intros * (d & Hv & He). cbn [fst snd] in *.
         inversion Hv; subst; destruct ty; try apply emits_error; try specialize (He ltac:(discriminate)); cbn [dtyp_of_rep] in *;
-          first [ apply emits_int_to_i64; exact He
-                | apply emits_int_to_f64; exact He
+          first [ apply emits_i64_to_f64; exact He
                 | eapply emits_f64_to_i64_cast; eassumption
-                | eapply emits_f64_to_int_cast; eassumption
                 | unfold denote_cast; cbn [emit_cast eval_cast val_term denote_op_result] ].
         (* casts which do nothing *)
         - apply emits_ret. exists (DVALUE_Base DVALUE_None). split; [apply VR_Unit | intros H; contradiction H; reflexivity].
         - eapply emits_result; [exact Hv | exact He].
-        - eapply emits_result; [exact Hv | exact He].
-        - eapply emits_result; [apply (VR_Int 64) | exact He].
         - eapply emits_result; [exact Hv | exact He].
         - eapply emits_result; [exact Hv | exact He].
     Qed.
@@ -476,21 +390,26 @@ Section Terms.
         induction t; intros n0 env; cbn [emit_term denote_term].
         - apply emits_ret. exists (DVALUE_Base DVALUE_None). split; [apply VR_Unit | intros H; contradiction H; reflexivity].
         - eapply emits_result; [apply value_rel_bool | apply has_bool].
-        - eapply emits_result; [apply value_rel_int, fits_int_width | apply has_int].
         - eapply emits_result; [apply VR_F64; left; reflexivity | apply has_f64].
         - eapply emits_result; [apply VR_I64 |]. rewrite <- (Integers.repr_signed b) at 2. apply has_int.
         - eapply emits_bind; [apply IHt1 |]. intros v1 [r1 e1] n1 env1 Hn1 Ha1 H1.
           eapply emits_bind; [apply IHt2 |]. intros v2 [r2 e2] n2 env2 Hn2 Ha2 H2.
           apply emits_bin_op; [eapply repr_ok_mono; [exact Hn2 | exact Ha2 | exact H1] | exact H2].
-        - destruct (Pos.leb_spec (int_width z) 64) as [Hw |]; [| apply emits_error].
+        - destruct (fits_i64 z) eqn:Hw; [| apply emits_error].
           destruct (ctx z) as [ty |] eqn:Hctx; [| apply emits_error].
           destruct (tlm_func ty) as [[func r] |] eqn:Hfunc; [| apply emits_error].
-          assert (Hz : Integers.signed (@Integers.repr 64 z) = z)
-            by (apply signed_repr_fits; eapply fits_mono; [exact Hw | apply fits_int_width]).
+          assert (Hz : Integers.signed (@Integers.repr 64 z) = z).
+          { apply andb_true_iff in Hw as [Hlo Hhi]. apply Z.leb_le in Hlo. apply Z.ltb_lt in Hhi.
+            apply signed_repr_fits. unfold fits. change (Z.pos 64 - 1) with 63. lia. }
           apply emits_eutt with (t' := ITree.bind (ITree.trigger (inr1 (GetTlm z))) (fun v : Value => Ret v));
             [rewrite Eqit.bind_ret_r; reflexivity |].
           eapply emits_bind; [eapply emits_tlm; [exact tlm_host | exact Hz | exact Hctx | exact Hfunc] |].
           intros v x n1 env1 _ _ (d & Hd & Hx). eapply emits_result; [exact Hd | apply Hx].
         - eapply emits_bind; [apply IHt |]. intros v [r e] n1 env1 _ _ H. apply emits_cast, H.
+        (* structs and arrays: the emitter rejects them *)
+        - apply emits_error.
+        - apply emits_error.
+        - apply emits_error.
+        - apply emits_error.
     Qed.
 End Terms.

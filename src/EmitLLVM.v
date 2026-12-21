@@ -14,13 +14,10 @@ Local Open Scope monad_scope.
 
 (* Representation of Fpy values in LLVM *)
 
-(* How the values of an Fpy type are represented in LLVM.
-Int has no bound, so its representation has a width, and the emitter picks one which is
-always wide enough. This way Int arithmetic is exact, as it is in Fpy. *)
+(* How the values of an Fpy type are represented in LLVM *)
 Variant Rep : Set :=
     | R_Unit
     | R_Bool
-    | R_Int (w : positive)
     | R_I64
     | R_F64
     .
@@ -29,7 +26,6 @@ Definition typ_of_rep (r : Rep) : typ :=
     match r with
     | R_Unit => TYPE_Void
     | R_Bool => TYPE_I 1
-    | R_Int w => TYPE_I w
     | R_I64 => TYPE_I 64
     | R_F64 => TYPE_FP FP_double
     end.
@@ -54,7 +50,6 @@ Channels can't have the other types. *)
 Definition tlm_func (ty : Ty) : option (string * Rep) :=
     match ty with
     | T_Bool => Some ("tlm_bool", R_Bool)
-    | T_Int => Some ("tlm_i64", R_Int 64)
     | T_I64 => Some ("tlm_i64", R_I64)
     | T_F64 => Some ("tlm_f64", R_F64)
     | _ => None
@@ -118,27 +113,12 @@ Definition f64_lit (f : float) : exp typ :=
     EXP_Float (FS_hex FH_X (N.to_hex_uint (Z.to_N (Integers.unsigned (Float.to_bits f))))).
 
 Definition f64_of_Z (z : Z) : float := BofZ 53 1024 eq_refl eq_refl z.
-Definition f64_inf (neg : bool) : float := B754_infinity 53 1024 neg.
 
-(* The smallest width whose signed range contains z *)
-Definition int_width (z : Z) : positive :=
-    Z.to_pos (1 + Z.log2_up (if (z <? 0)%Z then - z else z + 1)).
-
-(* An integer of width `from` as an integer of width `to`, which has to be at least as wide *)
-Definition emit_widen (from to : positive) (e : exp typ) : Emit (exp typ) :=
-    if (from <? to)%positive
-    then emit_op (OP_Conversion (CONV_Pure Sext) (TYPE_I from) e (TYPE_I to))
-    else ret e.
+(* Whether z is an i64 *)
+Definition fits_i64 (z : Z) : bool := ((- 2 ^ 63 <=? z) && (z <? 2 ^ 63))%Z%bool.
 
 Definition emit_add (r1 : Rep) (e1 : exp typ) (r2 : Rep) (e2 : exp typ) : Emit (Rep * exp typ) :=
     match r1, r2 with
-    | R_Int w1, R_Int w2 =>
-        (* one more bit is enough for any sum *)
-        let w := (Pos.max w1 w2 + 1)%positive in
-        a <- emit_widen w1 w e1 ;;
-        b <- emit_widen w2 w e2 ;;
-        sum <- emit_op (OP_IBinop (LLVMAst.Add false false) (TYPE_I w) a b) ;;
-        ret (R_Int w, sum)
     | R_I64, R_I64 =>
         (* no overflow iff the sum is less than e1 exactly when e2 is negative *)
         sum <- emit_op (OP_IBinop (LLVMAst.Add false false) i64 e1 e2) ;;
@@ -181,62 +161,27 @@ Definition emit_cast (ty : Ty) (r : Rep) (e : exp typ) : Emit (Rep * exp typ) :=
     (* No-op casts *)
     | T_Unit, R_Unit
     | T_Bool, R_Bool
-    | T_Int, R_Int _
     | T_I64, R_I64
     | T_F64, R_F64 => ret (r, e)
 
-    (* Widening casts *)
-    | T_Int, R_I64 => ret (R_Int 64, e)
-
-    (* Narrowing casts *)
-    | T_I64, R_Int w =>
-        if (w <=? 64)%positive
-        then
-            i <- emit_widen w 64 e ;;
-            ret (R_I64, i)
-        else
-            i <- emit_op (OP_Conversion (CONV_Pure (Trunc false false)) (TYPE_I w) e i64) ;;
-            back <- emit_widen 64 w i ;;
-            ok <- emit_op (OP_ICmp false LLVMAst.Eq (TYPE_I w) back e) ;;
-            emit_check ok inexact_code ;;
-            ret (R_I64, i)
-
     (* Float <> int casts *)
-    | T_F64, R_Int w =>
-        if (w <=? 64)%positive
-        then
-            i <- emit_widen w 64 e ;;
-            f <- emit_op (OP_Conversion (CONV_Pure Sitofp) i64 i double) ;;
-            (* f can be 2^63, which is out of range *)
-            in_range <- emit_op (OP_FCmp FOlt double f (f64_lit (f64_of_Z (2 ^ 63)))) ;;
-            back <- emit_op (OP_Conversion (CONV_Pure Fptosi) double f i64) ;;
-            same <- emit_op (OP_ICmp false LLVMAst.Eq i64 back i) ;;
-            ok <- emit_select in_range same (EXP_Bool false) ;;
-            emit_check ok inexact_code ;;
-            ret (R_F64, f)
-        else
-            (* Vellvm's sitofp is wrong for these *)
-            emit_error (EE_Unsupported "cast to F64 of an Int which may not fit in 64 bits")
+    | T_F64, R_I64 =>
+        f <- emit_op (OP_Conversion (CONV_Pure Sitofp) i64 e double) ;;
+        (* f can be 2^63, which is out of range *)
+        in_range <- emit_op (OP_FCmp FOlt double f (f64_lit (f64_of_Z (2 ^ 63)))) ;;
+        back <- emit_op (OP_Conversion (CONV_Pure Fptosi) double f i64) ;;
+        same <- emit_op (OP_ICmp false LLVMAst.Eq i64 back e) ;;
+        ok <- emit_select in_range same (EXP_Bool false) ;;
+        emit_check ok inexact_code ;;
+        ret (R_F64, f)
     | T_I64, R_F64 =>
         in_range <- emit_f64_in_i64 e ;;
         '(i, same) <- emit_f64_to_i64 e ;;
         ok <- emit_select in_range same (EXP_Bool false) ;;
         emit_check ok inexact_code ;;
         ret (R_I64, i)
-    | T_Int, R_F64 =>
-        in_range <- emit_f64_in_i64 e ;;
-        '(_, same) <- emit_f64_to_i64 e ;;
-        (* every finite double outside of the i64 range is an integer *)
-        gt <- emit_op (OP_FCmp FOgt double e (f64_lit (f64_inf true))) ;;
-        lt <- emit_op (OP_FCmp FOlt double e (f64_lit (f64_inf false))) ;;
-        finite <- emit_op (OP_IBinop And i1 gt lt) ;;
-        ok <- emit_select in_range same finite ;;
-        emit_check ok inexact_code ;;
-        (* a finite double is less than 2^1024 *)
-        i <- emit_op (OP_Conversion (CONV_Pure Fptosi) double e (TYPE_I 1025)) ;;
-        ret (R_Int 1025, i)
 
-    | T_Or _ _, _ | T_Top, _ | T_Bot, _ => emit_error (EE_Unsupported "cast to this type")
+    | T_Top, _ | T_Bot, _ => emit_error (EE_Unsupported "cast to this type")
     | _, _ => emit_error (EE_IllTyped "operand of cast")
     end.
 
@@ -246,7 +191,6 @@ Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
     (* void has no values, so this expression is never used *)
     | t_unit => ret (R_Unit, EXP_Undef)
     | t_bool b => ret (R_Bool, EXP_Bool b)
-    | t_int z => ret (R_Int (int_width z), int_lit z)
     | t_i64 x => ret (R_I64, int_lit (Integers.signed x))
     | t_f64 f => ret (R_F64, f64_lit f)
     | t_bin_op op t1 t2 =>
@@ -254,7 +198,7 @@ Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
         '(r2, e2) <- emit_term ctx t2 ;;
         emit_bin_op op r1 e1 r2 e2
     | t_tlm_ident chan =>
-        if (int_width chan <=? 64)%positive
+        if fits_i64 chan
         then
             match ctx chan with
             | Some ty =>
@@ -270,6 +214,8 @@ Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
     | t_cast ty t' =>
         '(r, e) <- emit_term ctx t' ;;
         emit_cast ty r e
+    | t_struct _ | t_array _ | t_struct_elim _ _ | t_array_elim _ _ =>
+        emit_error (EE_Unsupported "structs and arrays")
     end.
 
 

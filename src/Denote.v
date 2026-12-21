@@ -40,8 +40,6 @@ Variant OpResult :=
 
 Definition eval_bin_op (op : BinOp) (v1 v2 : Value) : OpResult :=
     match op, val_term v1, val_term v2 with
-    | BinOp_Add, t_int z1, t_int z2 => 
-        OpOk (v_int (z1 + z2))
     | BinOp_Add, t_i64 z1, t_i64 z2 => 
         (* third arg is carry bit, don't need it *)
         if eq (add_overflow z1 z2 zero) zero
@@ -85,29 +83,13 @@ Definition eval_cast (ty : Ty) (operand : Value) : OpResult :=
     (* No-op casts*)
     | T_F64, t_f64 f => OpOk (v_f64 f)
     | T_I64, t_i64 i => OpOk (v_i64 i)
-    | T_Int, t_int i => OpOk (v_int i)
     | T_Bool, t_bool b => OpOk (v_bool b)
     | T_Unit, t_unit => OpOk (v_unit)
 
-    (* Widening casts *)
-    | T_Int, t_i64 i => OpOk (v_int (signed i))
-
-    (* Narrowing casts *)
-    | T_I64, t_int z =>
-        match int_to_i64 z with
-        | Some i => OpOk (v_i64 i)
-        | None => OpInexact
-        end
-
     (* Float <> int casts*)
-    | T_F64, t_int i =>
-        match int_to_f64 i with
+    | T_F64, t_i64 i =>
+        match int_to_f64 (signed i) with
         | Some f => OpOk (v_f64 f)
-        | None => OpInexact
-        end
-    | T_Int, t_f64 f =>
-        match f64_to_int f with
-        | Some z => OpOk (v_int z)
         | None => OpInexact
         end
     | T_I64, t_f64 f =>
@@ -136,7 +118,6 @@ Fixpoint denote_term (o : Term) : UnhandledTree :=
     match o with
     | t_unit => Ret (v_unit : Value)
     | t_bool b => Ret (v_bool b : Value)
-    | t_int z => Ret (v_int z : Value)
     | t_f64 f => Ret (v_f64 f : Value)
     | t_i64 x => Ret (v_i64 x : Value)
     | t_bin_op op t1 t2 =>

@@ -8,7 +8,8 @@ Local Open Scope nat_scope.
 Local Open Scope string_scope.
 
 (* The tokens are the ones of Fpy's grammar.lark, except that the names of types, `tlm`
-and `unit` are keywords here. *)
+and `unit` are keywords here. Every other name is a NAME, which the grammar only has as
+the name of a struct member. *)
 
 
 (* Characters. "009" is the character with code 9, and so on. *)
@@ -169,7 +170,6 @@ Definition keyword (pos : N) (name : string) : option token :=
     | "unit" => Some (UNIT pos)
     | "tlm" => Some (TLM pos)
     | "bool" => Some (TYPE (pos, T_Bool))
-    | "Int" => Some (TYPE (pos, T_Int))
     | "I64" => Some (TYPE (pos, T_I64))
     | "F64" => Some (TYPE (pos, T_F64))
     | "Any" => Some (TYPE (pos, T_Top))
@@ -179,9 +179,11 @@ Definition keyword (pos : N) (name : string) : option token :=
 
 Definition token_pos (t : token) : N :=
     match t with
-    | INT (pos, _) | FLOAT (pos, _) | TYPE (pos, _) => pos
+    | INT (pos, _) | FLOAT (pos, _) | TYPE (pos, _) | NAME (pos, _) => pos
     | UNIT pos | TRUE pos | FALSE pos | TLM pos
     | PLUS pos | MINUS pos | LPAREN pos | RPAREN pos
+    | LBRACKET pos | RBRACKET pos | LBRACE pos | RBRACE pos
+    | COMMA pos | COLON pos | DOT pos
     | NEWLINE pos | EOF pos => pos
     end.
 
@@ -229,14 +231,17 @@ Definition read_lexeme (pos : N) (s : string) : Lexeme :=
         else if is_digit c || ((c =? ".")%char && starts_with is_digit s') then
             match read_number s with
             | inl err => Lex_Error err
-            | inr (Lit_Int z, len) => Lex_Token (INT (pos, z)) len
+            | inr (Lit_Int z, len) =>
+                (* integers are I64s *)
+                if (z <? 2 ^ 63)%Z then Lex_Token (INT (pos, z)) len
+                else Lex_Error "integer literal is out of range"
             | inr (Lit_Float f, len) => Lex_Token (FLOAT (pos, f)) len
             end
         else if is_name_start c then
             let name := take_while is_name_char s in
             match keyword pos name with
             | Some t => Lex_Token t (String.length name)
-            | None => Lex_Error ("unknown name " ++ name)
+            | None => Lex_Token (NAME (pos, name)) (String.length name)
             end
         else
             match c with
@@ -244,6 +249,13 @@ Definition read_lexeme (pos : N) (s : string) : Lexeme :=
             | "-"%char => Lex_Token (MINUS pos) 1
             | "("%char => Lex_Token (LPAREN pos) 1
             | ")"%char => Lex_Token (RPAREN pos) 1
+            | "["%char => Lex_Token (LBRACKET pos) 1
+            | "]"%char => Lex_Token (RBRACKET pos) 1
+            | "{"%char => Lex_Token (LBRACE pos) 1
+            | "}"%char => Lex_Token (RBRACE pos) 1
+            | ","%char => Lex_Token (COMMA pos) 1
+            | ":"%char => Lex_Token (COLON pos) 1
+            | "."%char => Lex_Token (DOT pos) 1
             | "\"%char =>
                 (* the line continues on the next one *)
                 match blank_line_length s' with
@@ -257,7 +269,7 @@ Definition read_lexeme (pos : N) (s : string) : Lexeme :=
 (* The tokens of s, or an error and its position.
 
 pos: the position of s in the source
-depth: how many parentheses are open. Newlines between parentheses are ignored.
+depth: how many parentheses, brackets and braces are open. Newlines between them are ignored.
 skip: how many characters of s are part of the previous lexeme *)
 Fixpoint lex_from (pos : N) (depth skip : nat) (s : string) : (N * string) + list token :=
     match s, skip with
@@ -270,8 +282,8 @@ Fixpoint lex_from (pos : N) (depth skip : nat) (s : string) : (N * string) + lis
         | Lex_Token t len =>
             let depth' :=
                 match t with
-                | LPAREN _ => S depth
-                | RPAREN _ => depth - 1
+                | LPAREN _ | LBRACKET _ | LBRACE _ => S depth
+                | RPAREN _ | RBRACKET _ | RBRACE _ => depth - 1
                 | _ => depth
                 end in
             match lex_from (pos + 1) depth' (len - 1) s', t, depth with

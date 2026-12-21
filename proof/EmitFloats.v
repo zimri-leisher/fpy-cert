@@ -14,9 +14,6 @@ Local Open Scope Z_scope.
 Definition in_i64 (f : float) : bool :=
     Float.cmp Integers.Cge f (f64_of_Z (- 2 ^ 63)) && Float.cmp Integers.Clt f (f64_of_Z (2 ^ 63)).
 
-Definition finite (f : float) : bool :=
-    Float.cmp Integers.Cgt f (f64_inf true) && Float.cmp Integers.Clt f (f64_inf false).
-
 (** Whether converting f to an integer and back gives f again. *)
 Definition round_trips (f : float) : bool :=
     match ZofB 53 1024 f with
@@ -144,31 +141,6 @@ Proof.
     destruct (Rlt_or_le (B2R _ _ f) (B2R _ _ (f64_of_Z (2 ^ 63)))) as [Hlt|?]; [|now right].
     apply cmp_ge_iff in Hge; [|assumption..]. apply cmp_lt_iff in Hlt; [|assumption..].
     unfold in_i64 in H. rewrite Hge, Hlt in H. discriminate H.
-Qed.
-
-Lemma finite_is_finite : forall f, finite f = is_finite _ _ f.
-Proof.
-    intros [[]|[]|s m Hm|[] m e He]; reflexivity.
-Qed.
-
-(** The mantissa has 53 bits, so there is nothing after the point in a double this large. *)
-Lemma big_is_integer : forall f : float, (IZR (2 ^ 63) <= Rabs (B2R _ _ f))%R ->
-    exists z, B2R _ _ f = IZR z.
-Proof.
-    intros f H. destruct (FLT_format_B2R 53 1024 eq_refl f) as [[m e] Hf Hm _].
-    cbn [Fnum] in Hm. change (Zpower radix2 53) with (2 ^ 53) in Hm.
-    destruct (Z_lt_le_dec e 0) as [He|He].
-    - exfalso. rewrite Hf in H. unfold F2R in H. cbn [Fnum Fexp] in H.
-      rewrite Rabs_mult, <- abs_IZR, (Rabs_pos_eq (bpow radix2 e)) in H by apply bpow_ge_0.
-      assert (Hb : (bpow radix2 e <= 1)%R) by (apply (bpow_le radix2 e 0); lia).
-      pose proof (bpow_ge_0 radix2 e) as Hb'.
-      assert (Hm' : (IZR (Z.abs m) <= IZR (2 ^ 53))%R) by (apply IZR_le; lia).
-      assert (H63 : (IZR (2 ^ 53) < IZR (2 ^ 63))%R) by (apply IZR_lt; reflexivity).
-      assert (Hm0 : (0 <= IZR (Z.abs m))%R) by (apply IZR_le; lia).
-      assert (IZR (Z.abs m) * bpow radix2 e <= IZR (Z.abs m) * 1)%R by (apply Rmult_le_compat_l; assumption).
-      lra.
-    - exists (m * 2 ^ e). rewrite Hf. unfold F2R. cbn [Fnum Fexp].
-      rewrite mult_IZR. f_equal. symmetry. apply (IZR_Zpower radix2 e He).
 Qed.
 
 (** If a double is an integer, then converting it to an integer and back does not change it. *)
@@ -301,17 +273,6 @@ Proof.
     apply Ztrunc_ge in Hlo. apply Ztrunc_lt in Hhi; [lia | reflexivity].
 Qed.
 
-Lemma finite_ZofB : forall f, finite f = true ->
-    exists z, ZofB 53 1024 f = Some z /\ - 2 ^ 1024 <= z <= 2 ^ 1024 - 1.
-Proof.
-    intros f H. rewrite finite_is_finite in H.
-    exists (Ztrunc (B2R _ _ f)). split; [apply ZofB_finite, H|].
-    pose proof (abs_B2R_lt_emax 53 1024 f) as B.
-    rewrite <- (IZR_Zpower radix2 1024) in B by lia. change (Zpower radix2 1024) with (2 ^ 1024) in B.
-    apply Rabs_lt_inv in B as [Hlo Hhi]. rewrite <- opp_IZR in Hlo.
-    apply Rlt_le, Ztrunc_ge in Hlo. apply Ztrunc_lt in Hhi; [lia | reflexivity].
-Qed.
-
 Lemma f64_to_i64_correct : forall f,
     match f64_to_int f with Some z => int_to_i64 z | None => None end
     = if (if in_i64 f then round_trips f else false)
@@ -331,26 +292,6 @@ Proof.
       (* -2^63 is a double, and f is less than it *)
       rewrite E in T. destruct (opp_pow2_representable 63) as [N1 N2]; [lia|].
       apply cmp_eq_iff in T; [|assumption..]. rewrite <- T, N1 in H. exact (Rlt_irrefl _ H).
-Qed.
-
-Lemma f64_to_int_correct : forall f,
-    f64_to_int f
-    = if (if in_i64 f then round_trips f else finite f)
-      then ZofB 53 1024 f
-      else None.
-Proof.
-    intros f. rewrite f64_to_int_round_trips. destruct (in_i64 f) eqn:R; [reflexivity|].
-    rewrite finite_is_finite.
-    destruct (is_finite _ _ f) eqn:Hf; [|rewrite ZofB_not_finite by assumption; now destruct (round_trips f)].
-    replace (round_trips f) with true; [reflexivity|]. symmetry.
-    destruct (big_is_integer f) as [z Hz].
-    { assert (H0 : (0 < IZR (2 ^ 63))%R) by (apply IZR_lt; reflexivity).
-      destruct (in_i64_false f R Hf) as [H|H].
-      - rewrite opp_IZR in H. rewrite Rabs_left; lra.
-      - rewrite Rabs_pos_eq; lra. }
-    unfold round_trips. rewrite ZofB_finite, Hz, Ztrunc_IZR by assumption.
-    destruct (integer_round_trip f z Hz) as [A B].
-    apply cmp_eq_iff; [assumption..|]. rewrite A, Hz. reflexivity.
 Qed.
 
 (** ** Integer to float *)
