@@ -9,6 +9,7 @@ Definition bin_op_result_type (op : BinOp) (t1 t2 : Ty) : option Ty :=
     match t1, t2 with
         | T_F64, T_F64 => Some T_F64
         | T_I64, T_I64 => Some T_I64
+        | T_U64, T_U64 => Some T_U64
         | _, _ => None
     end.
 
@@ -31,6 +32,7 @@ Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
     | t_bool _ => Some T_Bool
     | t_f64 _ => Some T_F64
     | t_i64 _ => Some T_I64
+    | t_u64 _ => Some T_U64
     | t_bin_op op lhs rhs => 
         lhs_type <- type_of ctx lhs ;;
         rhs_type <- type_of ctx rhs ;;
@@ -92,6 +94,8 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
         forall b, syn_typed ctx (t_bool b) T_Bool
     | ST_I64 :
         forall z, syn_typed ctx (t_i64 z) T_I64
+    | ST_U64 :
+        forall z, syn_typed ctx (t_u64 z) T_U64
     | ST_F64 :
         forall f, syn_typed ctx (t_f64 f) T_F64
     | ST_TlmIdent :

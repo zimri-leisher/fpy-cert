@@ -19,6 +19,7 @@ Variant Rep : Set :=
     | R_Unit
     | R_Bool
     | R_I64
+    | R_U64
     | R_F64
     .
 
@@ -26,7 +27,7 @@ Definition typ_of_rep (r : Rep) : typ :=
     match r with
     | R_Unit => TYPE_Void
     | R_Bool => TYPE_I 1
-    | R_I64 => TYPE_I 64
+    | R_I64 | R_U64 => TYPE_I 64
     | R_F64 => TYPE_FP FP_double
     end.
 
@@ -36,6 +37,7 @@ Definition typ_of_rep (r : Rep) : typ :=
 declare void @panic(i32 code)       ends the program, never returns
 declare i1 @tlm_bool(i64 chan)      current value of a telemetry channel
 declare i64 @tlm_i64(i64 chan)
+declare i64 @tlm_u64(i64 chan)
 declare double @tlm_f64(i64 chan)
 
 If a telemetry channel has no value, then the host ends the program instead of returning
@@ -51,6 +53,7 @@ Definition tlm_func (ty : Ty) : option (string * Rep) :=
     match ty with
     | T_Bool => Some ("tlm_bool", R_Bool)
     | T_I64 => Some ("tlm_i64", R_I64)
+    | T_U64 => Some ("tlm_u64", R_U64)
     | T_F64 => Some ("tlm_f64", R_F64)
     | _ => None
     end.
@@ -127,6 +130,12 @@ Definition emit_add (r1 : Rep) (e1 : exp typ) (r2 : Rep) (e2 : exp typ) : Emit (
         ok <- emit_op (OP_ICmp false LLVMAst.Eq i1 less neg) ;;
         emit_check ok overflow_code ;;
         ret (R_I64, sum)
+    | R_U64, R_U64 =>
+        (* if it overflows, then the sum wraps to less than both operands *)
+        sum <- emit_op (OP_IBinop (LLVMAst.Add false false) i64 e1 e2) ;;
+        ok <- emit_op (OP_ICmp false Uge i64 sum e1) ;;
+        emit_check ok overflow_code ;;
+        ret (R_U64, sum)
     | R_F64, R_F64 =>
         sum <- emit_op (OP_FBinop FAdd [] double e1 e2) ;;
         ret (R_F64, sum)
@@ -138,23 +147,83 @@ Definition emit_bin_op (op : BinOp) : Rep -> exp typ -> Rep -> exp typ -> Emit (
     | BinOp_Add => emit_add
     end.
 
-(* Whether -2^63 <= f < 2^63 *)
-Definition emit_f64_in_i64 (f : exp typ) : Emit (exp typ) :=
-    ge <- emit_op (OP_FCmp FOge double f (f64_lit (f64_of_Z (- 2 ^ 63)))) ;;
-    lt <- emit_op (OP_FCmp FOlt double f (f64_lit (f64_of_Z (2 ^ 63)))) ;;
-    emit_op (OP_IBinop And i1 ge lt).
-
-(* f as an i64, and whether converting that back to a double gives f again.
-If f is out of range, then both are poison. *)
-Definition emit_f64_to_i64 (f : exp typ) : Emit (exp typ * exp typ) :=
-    i <- emit_op (OP_Conversion (CONV_Pure Fptosi) double f i64) ;;
-    back <- emit_op (OP_Conversion (CONV_Pure Sitofp) i64 i double) ;;
-    same <- emit_op (OP_FCmp FOeq double back f) ;;
-    ret (i, same).
-
 (* `cond ? a : b`. Unlike `and`, this is not poison if cond is false and a is poison. *)
 Definition emit_select (cond a b : exp typ) : Emit (exp typ) :=
     emit_op (OP_Select (i1, cond) (i1, a) (i1, b)).
+
+
+(* Casts between integers and floats. LLVM's i64 has no sign: the instructions do. *)
+
+Variant Sign := Signed | Unsigned.
+
+Definition rep_of_int (s : Sign) : Rep :=
+    match s with
+    | Signed => R_I64
+    | Unsigned => R_U64
+    end.
+
+(* The 64-bit integers with this sign are the ones from int_min up to, but not including, int_end *)
+Definition int_min (s : Sign) : Z :=
+    match s with
+    | Signed => - 2 ^ 63
+    | Unsigned => 0
+    end.
+
+Definition int_end (s : Sign) : Z :=
+    match s with
+    | Signed => 2 ^ 63
+    | Unsigned => 2 ^ 64
+    end.
+
+Definition conv_f64_to_int (s : Sign) : pure_conversion :=
+    match s with
+    | Signed => Fptosi
+    | Unsigned => Fptoui
+    end.
+
+Definition conv_int_to_f64 (s : Sign) : pure_conversion :=
+    match s with
+    | Signed => Sitofp
+    | Unsigned => Uitofp false
+    end.
+
+(* Whether int_min <= f < int_end *)
+Definition emit_f64_in_range (s : Sign) (f : exp typ) : Emit (exp typ) :=
+    ge <- emit_op (OP_FCmp FOge double f (f64_lit (f64_of_Z (int_min s)))) ;;
+    lt <- emit_op (OP_FCmp FOlt double f (f64_lit (f64_of_Z (int_end s)))) ;;
+    emit_op (OP_IBinop And i1 ge lt).
+
+(* f as an integer, and whether converting that back to a double gives f again.
+If f is out of range, then both are poison. *)
+Definition emit_f64_round_trip (s : Sign) (f : exp typ) : Emit (exp typ * exp typ) :=
+    i <- emit_op (OP_Conversion (CONV_Pure (conv_f64_to_int s)) double f i64) ;;
+    back <- emit_op (OP_Conversion (CONV_Pure (conv_int_to_f64 s)) i64 i double) ;;
+    same <- emit_op (OP_FCmp FOeq double back f) ;;
+    ret (i, same).
+
+Definition emit_f64_to_int (s : Sign) (e : exp typ) : Emit (Rep * exp typ) :=
+    in_range <- emit_f64_in_range s e ;;
+    '(i, same) <- emit_f64_round_trip s e ;;
+    ok <- emit_select in_range same (EXP_Bool false) ;;
+    emit_check ok inexact_code ;;
+    ret (rep_of_int s, i).
+
+Definition emit_int_to_f64 (s : Sign) (e : exp typ) : Emit (Rep * exp typ) :=
+    f <- emit_op (OP_Conversion (CONV_Pure (conv_int_to_f64 s)) i64 e double) ;;
+    (* f can be int_end, which is out of range *)
+    in_range <- emit_op (OP_FCmp FOlt double f (f64_lit (f64_of_Z (int_end s)))) ;;
+    back <- emit_op (OP_Conversion (CONV_Pure (conv_f64_to_int s)) double f i64) ;;
+    same <- emit_op (OP_ICmp false LLVMAst.Eq i64 back e) ;;
+    ok <- emit_select in_range same (EXP_Bool false) ;;
+    emit_check ok inexact_code ;;
+    ret (R_F64, f).
+
+(* A cast between I64 and U64, to the one with representation r. The values which both types
+have are the ones whose highest bit is 0. *)
+Definition emit_change_sign (r : Rep) (e : exp typ) : Emit (Rep * exp typ) :=
+    ok <- emit_op (OP_ICmp false Sge i64 e (int_lit 0)) ;;
+    emit_check ok inexact_code ;;
+    ret (r, e).
 
 Definition emit_cast (ty : Ty) (r : Rep) (e : exp typ) : Emit (Rep * exp typ) :=
     match ty, r with
@@ -162,24 +231,18 @@ Definition emit_cast (ty : Ty) (r : Rep) (e : exp typ) : Emit (Rep * exp typ) :=
     | T_Unit, R_Unit
     | T_Bool, R_Bool
     | T_I64, R_I64
+    | T_U64, R_U64
     | T_F64, R_F64 => ret (r, e)
 
+    (* Signed <> unsigned casts *)
+    | T_I64, R_U64 => emit_change_sign R_I64 e
+    | T_U64, R_I64 => emit_change_sign R_U64 e
+
     (* Float <> int casts *)
-    | T_F64, R_I64 =>
-        f <- emit_op (OP_Conversion (CONV_Pure Sitofp) i64 e double) ;;
-        (* f can be 2^63, which is out of range *)
-        in_range <- emit_op (OP_FCmp FOlt double f (f64_lit (f64_of_Z (2 ^ 63)))) ;;
-        back <- emit_op (OP_Conversion (CONV_Pure Fptosi) double f i64) ;;
-        same <- emit_op (OP_ICmp false LLVMAst.Eq i64 back e) ;;
-        ok <- emit_select in_range same (EXP_Bool false) ;;
-        emit_check ok inexact_code ;;
-        ret (R_F64, f)
-    | T_I64, R_F64 =>
-        in_range <- emit_f64_in_i64 e ;;
-        '(i, same) <- emit_f64_to_i64 e ;;
-        ok <- emit_select in_range same (EXP_Bool false) ;;
-        emit_check ok inexact_code ;;
-        ret (R_I64, i)
+    | T_F64, R_I64 => emit_int_to_f64 Signed e
+    | T_F64, R_U64 => emit_int_to_f64 Unsigned e
+    | T_I64, R_F64 => emit_f64_to_int Signed e
+    | T_U64, R_F64 => emit_f64_to_int Unsigned e
 
     | T_Top, _ | T_Bot, _ => emit_error (EE_Unsupported "cast to this type")
     | _, _ => emit_error (EE_IllTyped "operand of cast")
@@ -192,6 +255,7 @@ Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
     | t_unit => ret (R_Unit, EXP_Undef)
     | t_bool b => ret (R_Bool, EXP_Bool b)
     | t_i64 x => ret (R_I64, int_lit (Integers.signed x))
+    | t_u64 x => ret (R_U64, int_lit (Integers.unsigned x))
     | t_f64 f => ret (R_F64, f64_lit f)
     | t_bin_op op t1 t2 =>
         '(r1, e1) <- emit_term ctx t1 ;;
@@ -264,6 +328,7 @@ Definition make_module (r : Rep) (c : code typ) (e : exp typ) : ll_toplevel_enti
     [TLE_Declaration (declare TYPE_Void "panic" [TYPE_I 32] [FNATTR_Noreturn]);
      TLE_Declaration (declare i1 "tlm_bool" [i64] []);
      TLE_Declaration (declare i64 "tlm_i64" [i64] []);
+     TLE_Declaration (declare i64 "tlm_u64" [i64] []);
      TLE_Declaration (declare double "tlm_f64" [i64] []);
      TLE_Definition check_func;
      TLE_Definition (main_func r c e)].

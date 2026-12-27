@@ -58,6 +58,7 @@ Definition show_rep (r : Rep) : string :=
     | R_Unit => "unit"
     | R_Bool => "bool"
     | R_I64 => "I64"
+    | R_U64 => "U64"
     | R_F64 => "F64"
     end.
 

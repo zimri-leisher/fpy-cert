@@ -29,6 +29,8 @@ int64_t tlm_i64(int64_t channel) {
     exit(1);
 }
 
+uint64_t tlm_u64(int64_t channel) { return tlm_i64(channel); }
+
 _Bool tlm_bool(int64_t channel) { return tlm_i64(channel); }
 
 double tlm_f64(int64_t channel) { return tlm_i64(channel); }

@@ -42,8 +42,8 @@ Proof.
     destruct (emit_term ctx t 0) as [| [[[r e] c] n']] eqn:E; [discriminate |].
     injection Hprog as Hprog.
     destruct (setup_spec r c e)
-      as (mem & fs & heap & p & fr & stk & g & a_panic & a_bool & a_i64 & a_f64 & a_check & a_main
-          & Hsetup & Hpanic & Hbool & Hi64 & Hf64 & Hcheck & Hmain & Hcm & Hothers).
+      as (mem & fs & heap & p & fr & stk & g & a_panic & a_bool & a_i64 & a_u64 & a_f64 & a_check & a_main
+          & Hsetup & Hpanic & Hbool & Hi64 & Hu64 & Hf64 & Hcheck & Hmain & Hcm & Hothers).
     set (defs := IP.of_list [(ptr_to_int a_check, denote_function D_check);
                              (ptr_to_int a_main, denote_function (D_main r (cv_code c) (cv_exp e)))]).
     assert (Hhost : forall name a, Maps.lookup (Name name) g = Some (dv_ptr a) ->
@@ -52,8 +52,9 @@ Proof.
     { intros name a Hg Ha. split; [exact Hg |]. split; [apply find_other; assumption |].
       subst prog. do 3 eexists. split; [exact Hsetup | exact Hg]. }
     inversion Hothers as [| ? ? H1 Ho1]; subst. inversion Ho1 as [| ? ? H2 Ho2]; subst.
-    inversion Ho2 as [| ? ? H3 Ho3]; subst. inversion Ho3 as [| ? ? H4 _]; subst.
-    clear Hothers Ho1 Ho2 Ho3.
+    inversion Ho2 as [| ? ? H3 Ho3]; subst. inversion Ho3 as [| ? ? H4 Ho4]; subst.
+    inversion Ho4 as [| ? ? H5 _]; subst.
+    clear Hothers Ho1 Ho2 Ho3 Ho4.
     set (prog := {| ret_rep := r; module := make_module r c e |}) in *.
     assert (Htlm : forall ty name r', tlm_func ty = Some (name, r') -> exists f, is_host_func prog defs g name f).
     { intros ty name r' H. destruct ty; try discriminate; injection H as <- _; eexists; apply Hhost; eassumption. }

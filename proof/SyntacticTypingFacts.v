@@ -18,6 +18,7 @@ Lemma Term_ind' (P : Term -> Prop) :
     (forall b, P (t_bool b)) ->
     (forall f, P (t_f64 f)) ->
     (forall x, P (t_i64 x)) ->
+    (forall x, P (t_u64 x)) ->
     (forall op lhs, P lhs -> forall rhs, P rhs -> P (t_bin_op op lhs rhs)) ->
     (forall i, P (t_tlm_ident i)) ->
     (forall ty tm, P tm -> P (t_cast ty tm)) ->
@@ -27,12 +28,13 @@ Lemma Term_ind' (P : Term -> Prop) :
     (forall tm, P tm -> forall idx, P idx -> P (t_array_elim tm idx)) ->
     forall t, P t.
 Proof.
-    intros Hunit Hbool Hf64 Hi64 Hbin Htlm Hcast Hstruct Harray Hselim Haelim.
+    intros Hunit Hbool Hf64 Hi64 Hu64 Hbin Htlm Hcast Hstruct Harray Hselim Haelim.
     fix IH 1. destruct t.
     - exact Hunit.
     - apply Hbool.
     - apply Hf64.
     - apply Hi64.
+    - apply Hu64.
     - apply Hbin; apply IH.
     - apply Htlm.
     - apply Hcast, IH.
@@ -193,9 +195,10 @@ Theorem type_of_sound : forall ctx term ty,
 Proof.
     intros ctx term.
     induction term as
-        [ | b | f | x | op lhs IHlhs rhs IHrhs | i | cast_ty tm IHtm
+        [ | b | f | x | x | op lhs IHlhs rhs IHrhs | i | cast_ty tm IHtm
         | ms IHms | es IHes | tm IHtm x | tm IHtm idx IHidx ] using Term_ind';
         intros ty H.
+    - injection H as <-. constructor.
     - injection H as <-. constructor.
     - injection H as <-. constructor.
     - injection H as <-. constructor.
@@ -221,11 +224,11 @@ Proof.
       apply ST_Array; [exact Hne |].
       rewrite Forall_forall in *. intros tm Hin. apply IHes; [exact Hin | apply HF; exact Hin].
     - cbn in H.
-      destruct (type_of ctx tm) as [[| | | | | | fs | ] |]; try discriminate.
+      destruct (type_of ctx tm) as [[| | | | | | | fs | ] |]; try discriminate.
       exact (ST_StructElim ctx tm x fs ty (IHtm _ eq_refl) H).
     - cbn in H.
       destruct (type_of ctx idx) as [[] |]; try discriminate.
-      destruct (type_of ctx tm) as [[| | | | | | | [el_ty len]] |]; try discriminate.
+      destruct (type_of ctx tm) as [[| | | | | | | | [el_ty len]] |]; try discriminate.
       injection H as <-.
       exact (ST_ArrayElim ctx tm idx el_ty len (IHidx _ eq_refl) (IHtm _ eq_refl)).
 Qed.
@@ -235,9 +238,10 @@ Theorem type_of_complete : forall ctx term ty,
 Proof.
     intros ctx term.
     induction term as
-        [ | b | f | x | op lhs IHlhs rhs IHrhs | i | cast_ty tm IHtm
+        [ | b | f | x | x | op lhs IHlhs rhs IHrhs | i | cast_ty tm IHtm
         | ms IHms | es IHes | tm IHtm x | tm IHtm idx IHidx ] using Term_ind';
         intros ty H; inversion H; subst.
+    - reflexivity.
     - reflexivity.
     - reflexivity.
     - reflexivity.

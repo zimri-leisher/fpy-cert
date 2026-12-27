@@ -8,6 +8,7 @@ Inductive Ty : Set :=
     | T_Bool : Ty
     | T_F64 : Ty
     | T_I64 : Ty
+    | T_U64 : Ty
     | T_Top : Ty
     | T_Bot : Ty
     | T_Struct : list (Ty * name) -> Ty
@@ -30,6 +31,7 @@ Inductive Term : Set :=
     | t_bool : bool -> Term
     | t_f64 : float -> Term
     | t_i64 : @bit_int 64 -> Term
+    | t_u64 : @bit_int 64 -> Term
     | t_bin_op : BinOp -> Term -> Term -> Term
     | t_tlm_ident : Z -> Term
     | t_cast : Ty -> Term -> Term
@@ -44,6 +46,7 @@ Inductive is_value : Term -> Prop :=
     | v_bool : forall b, is_value (t_bool b)
     | v_f64 : forall f, is_value (t_f64 f)
     | v_i64 : forall x, is_value (t_i64 x)
+    | v_u64 : forall x, is_value (t_u64 x)
     | v_struct : forall ms, Forall is_value (map fst ms) -> is_value (t_struct ms)
     | v_array : forall ms, Forall is_value ms -> is_value (t_array ms)
     .

@@ -62,14 +62,15 @@ Definition setup_check (r : FusedS * unit) : bool :=
     match ptr_of_dv (Maps.lookup (Name "panic") g),
           ptr_of_dv (Maps.lookup (Name "tlm_bool") g),
           ptr_of_dv (Maps.lookup (Name "tlm_i64") g),
+          ptr_of_dv (Maps.lookup (Name "tlm_u64") g),
           ptr_of_dv (Maps.lookup (Name "tlm_f64") g),
           ptr_of_dv (Maps.lookup (Name "check") g),
           ptr_of_dv (Maps.lookup (Name "main") g) with
-    | Some a1, Some a2, Some a3, Some a4, Some c, Some m =>
+    | Some a1, Some a2, Some a3, Some a4, Some a5, Some c, Some m =>
         let differs x y := negb (ptr_to_int x =? ptr_to_int y) in
-        differs c a1 && differs c a2 && differs c a3 && differs c a4 && differs c m &&
-        differs m a1 && differs m a2 && differs m a3 && differs m a4
-    | _, _, _, _, _, _ => false
+        differs c a1 && differs c a2 && differs c a3 && differs c a4 && differs c a5 && differs c m &&
+        differs m a1 && differs m a2 && differs m a3 && differs m a4 && differs m a5
+    | _, _, _, _, _, _, _ => false
     end%bool.
 
 Lemma setup_check_ok :
@@ -78,17 +79,18 @@ Proof. vm_compute. reflexivity. Qed.
 
 Definition dv_ptr (a : ptr) : dvalue := DVALUE_Base (DVALUE_Pointer a).
 
-Lemma setup_spec : forall r c e, exists mem fs heap p fr stk g a_panic a_bool a_i64 a_f64 a_check a_main,
+Lemma setup_spec : forall r c e, exists mem fs heap p fr stk g a_panic a_bool a_i64 a_u64 a_f64 a_check a_main,
     interp_mcfg (build_global_environment (converted r c e)) init_state
       ≈ Ret ((mkState (mkMemoryStack mem fs heap) p, ((fr, stk), g)), tt) /\
     Maps.lookup (Name "panic") g = Some (dv_ptr a_panic) /\
     Maps.lookup (Name "tlm_bool") g = Some (dv_ptr a_bool) /\
     Maps.lookup (Name "tlm_i64") g = Some (dv_ptr a_i64) /\
+    Maps.lookup (Name "tlm_u64") g = Some (dv_ptr a_u64) /\
     Maps.lookup (Name "tlm_f64") g = Some (dv_ptr a_f64) /\
     Maps.lookup (Name "check") g = Some (dv_ptr a_check) /\
     Maps.lookup (Name "main") g = Some (dv_ptr a_main) /\
     ptr_to_int a_check <> ptr_to_int a_main /\
-    Forall (fun a => ptr_to_int a_check <> ptr_to_int a /\ ptr_to_int a_main <> ptr_to_int a) [a_panic; a_bool; a_i64; a_f64].
+    Forall (fun a => ptr_to_int a_check <> ptr_to_int a /\ ptr_to_int a_main <> ptr_to_int a) [a_panic; a_bool; a_i64; a_u64; a_f64].
 Proof.
     intros. rewrite converted_environment.
     destruct (run_check_sound _ _ _ setup_check_ok) as [[[m [[fr stk] g]] []] [Hrun Hchk]].
@@ -99,7 +101,7 @@ Proof.
     end.
     repeat (apply andb_true_iff in Hchk; destruct Hchk as [Hchk ?]).
     repeat match goal with H : negb _ = true |- _ => apply negb_true_iff, Z.eqb_neq in H end.
-    do 13 eexists. split; [exact Hrun |].
+    do 14 eexists. split; [exact Hrun |].
     repeat (split; [eassumption |]).
     repeat constructor; assumption.
 Qed.

@@ -171,6 +171,7 @@ Definition keyword (pos : N) (name : string) : option token :=
     | "tlm" => Some (TLM pos)
     | "bool" => Some (TYPE (pos, T_Bool))
     | "I64" => Some (TYPE (pos, T_I64))
+    | "U64" => Some (TYPE (pos, T_U64))
     | "F64" => Some (TYPE (pos, T_F64))
     | "Any" => Some (TYPE (pos, T_Top))
     | "Never" => Some (TYPE (pos, T_Bot))

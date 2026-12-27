@@ -18,6 +18,7 @@ Inductive Term : Set :=
     | t_bool : bool -> Term
     | t_f64 : float -> Term
     | t_i64 : @bit_int 64 -> Term
+    | t_u64 : @bit_int 64 -> Term
     | t_bin_op : BinOp -> Term -> Term -> Term
     | t_tlm_ident : Z -> Term
     | t_cast : Ty -> Term -> Term
@@ -28,6 +29,7 @@ Inductive Term : Set :=
     | T_Bool : Ty
     | T_F64 : Ty
     | T_I64 : Ty
+    | T_U64 : Ty
     | T_Or : Ty -> Ty -> Ty
     | T_Top : Ty
     | T_Bot : Ty
@@ -38,6 +40,7 @@ Notation "<{ e }>" := e (e custom fpy_term at level 99) : fpy_scope.
 Notation "'unit'" := T_Unit (in custom fpy_type at level 0) : fpy_scope.
 Notation "'bool'" := T_Bool (in custom fpy_type at level 0) : fpy_scope.
 Notation "'I64'" := T_I64 (in custom fpy_type at level 0) : fpy_scope.
+Notation "'U64'" := T_U64 (in custom fpy_type at level 0) : fpy_scope.
 Notation "'F64'" := T_F64 (in custom fpy_type at level 0) : fpy_scope.
 Notation "'Any'" := T_Top (in custom fpy_type at level 0) : fpy_scope.
 Notation "'Never'" := T_Bot (in custom fpy_type at level 0) : fpy_scope.

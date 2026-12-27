@@ -11,14 +11,28 @@ From FpyCert Require Import Syntax Denote EmitLLVM RelateFpyToLLVM.
 Local Open Scope Z_scope.
 
 (** The comparisons which the emitted code does. *)
-Definition in_i64 (f : float) : bool :=
-    Float.cmp Integers.Cge f (f64_of_Z (- 2 ^ 63)) && Float.cmp Integers.Clt f (f64_of_Z (2 ^ 63)).
+Definition in_range (s : Sign) (f : float) : bool :=
+    Float.cmp Integers.Cge f (f64_of_Z (int_min s)) && Float.cmp Integers.Clt f (f64_of_Z (int_end s)).
 
 (** Whether converting f to an integer and back gives f again. *)
 Definition round_trips (f : float) : bool :=
     match ZofB 53 1024 f with
     | Some z => Float.cmp Integers.Ceq (f64_of_Z z) f
     | None => false
+    end.
+
+(** The integer which x represents. *)
+Definition int_val (s : Sign) (x : @Integers.bit_int 64) : Z :=
+    match s with
+    | Signed => Integers.signed x
+    | Unsigned => Integers.unsigned x
+    end.
+
+(** [Denote]'s conversion from an integer. *)
+Definition int_of_Z (s : Sign) (z : Z) : option (@Integers.bit_int 64) :=
+    match s with
+    | Signed => int_to_i64 z
+    | Unsigned => int_to_u64 z
     end.
 
 (** ** Helpers *)
@@ -114,33 +128,45 @@ Proof.
     apply integer_representable_opp. apply integer_representable_2p; [reflexivity | reflexivity | lia].
 Qed.
 
-Lemma in_i64_true : forall f, in_i64 f = true ->
-    is_finite _ _ f = true /\ (IZR (- 2 ^ 63) <= B2R _ _ f < IZR (2 ^ 63))%R.
+Lemma int_min_representable : forall s,
+    B2R _ _ (f64_of_Z (int_min s)) = IZR (int_min s) /\ is_finite _ _ (f64_of_Z (int_min s)) = true.
 Proof.
-    intros f H. unfold in_i64 in H. apply andb_true_iff in H as [Hge Hlt].
-    destruct (pow2_representable 63) as [P1 P2]; [lia|].
-    destruct (opp_pow2_representable 63) as [N1 N2]; [lia|].
+    intros []; [apply opp_pow2_representable; lia | split; reflexivity].
+Qed.
+
+Lemma int_end_representable : forall s,
+    B2R _ _ (f64_of_Z (int_end s)) = IZR (int_end s) /\ is_finite _ _ (f64_of_Z (int_end s)) = true.
+Proof.
+    intros []; apply pow2_representable; lia.
+Qed.
+
+Lemma in_range_true : forall s f, in_range s f = true ->
+    is_finite _ _ f = true /\ (IZR (int_min s) <= B2R _ _ f < IZR (int_end s))%R.
+Proof.
+    intros s f H. unfold in_range in H. apply andb_true_iff in H as [Hge Hlt].
+    destruct (int_end_representable s) as [P1 P2].
+    destruct (int_min_representable s) as [N1 N2].
     assert (Hf : is_finite _ _ f = true).
     { clear P1 N1. revert Hge Hlt P2 N2.
-      generalize (f64_of_Z (2 ^ 63)) as hi, (f64_of_Z (- 2 ^ 63)) as lo. intros.
-      destruct f as [s|s|s m Hm|s m e He]; try reflexivity.
-      - destruct s; [destruct lo as [?|?|? ? ?|[] ? ? ?] | destruct hi as [?|?|? ? ?|[] ? ? ?]]; discriminate.
+      generalize (f64_of_Z (int_end s)) as hi, (f64_of_Z (int_min s)) as lo. intros.
+      destruct f as [b|b|b m Hm|b m e He]; try reflexivity.
+      - destruct b; [destruct lo as [?|?|? ? ?|[] ? ? ?] | destruct hi as [?|?|? ? ?|[] ? ? ?]]; discriminate.
       - destruct lo; discriminate. }
     split; [assumption|].
     rewrite <- P1, <- N1. split; [apply cmp_ge_iff | apply cmp_lt_iff]; assumption.
 Qed.
 
-Lemma in_i64_false : forall f, in_i64 f = false -> is_finite _ _ f = true ->
-    (B2R _ _ f < IZR (- 2 ^ 63) \/ IZR (2 ^ 63) <= B2R _ _ f)%R.
+Lemma in_range_false : forall s f, in_range s f = false -> is_finite _ _ f = true ->
+    (B2R _ _ f < IZR (int_min s) \/ IZR (int_end s) <= B2R _ _ f)%R.
 Proof.
-    intros f H Hf.
-    destruct (pow2_representable 63) as [P1 P2]; [lia|].
-    destruct (opp_pow2_representable 63) as [N1 N2]; [lia|].
+    intros s f H Hf.
+    destruct (int_end_representable s) as [P1 P2].
+    destruct (int_min_representable s) as [N1 N2].
     rewrite <- P1, <- N1.
-    destruct (Rlt_or_le (B2R _ _ f) (B2R _ _ (f64_of_Z (- 2 ^ 63)))) as [?|Hge]; [now left|].
-    destruct (Rlt_or_le (B2R _ _ f) (B2R _ _ (f64_of_Z (2 ^ 63)))) as [Hlt|?]; [|now right].
+    destruct (Rlt_or_le (B2R _ _ f) (B2R _ _ (f64_of_Z (int_min s)))) as [?|Hge]; [now left|].
+    destruct (Rlt_or_le (B2R _ _ f) (B2R _ _ (f64_of_Z (int_end s)))) as [Hlt|?]; [|now right].
     apply cmp_ge_iff in Hge; [|assumption..]. apply cmp_lt_iff in Hlt; [|assumption..].
-    unfold in_i64 in H. rewrite Hge, Hlt in H. discriminate H.
+    unfold in_range in H. rewrite Hge, Hlt in H. discriminate H.
 Qed.
 
 (** If a double is an integer, then converting it to an integer and back does not change it. *)
@@ -156,23 +182,38 @@ Proof.
     - rewrite <- Hz. apply generic_format_B2R.
 Qed.
 
-Lemma int_to_i64_in_range : forall z, - 2 ^ 63 <= z <= 2 ^ 63 - 1 ->
-    int_to_i64 z = Some (Integers.repr z).
+Lemma int_val_range : forall s x, int_min s <= int_val s x < int_end s.
 Proof.
-    intros z Hz. unfold int_to_i64.
-    rewrite Integers.signed_repr, Z.eqb_refl; [reflexivity|].
-    change (@Integers.min_signed 64) with (- 2 ^ 63).
-    change (@Integers.max_signed 64) with (2 ^ 63 - 1). assumption.
+    intros [] x; cbn [int_min int_end int_val].
+    - pose proof (Integers.signed_range x) as R.
+      change (@Integers.min_signed 64) with (- 2 ^ 63) in R.
+      change (@Integers.max_signed 64) with (2 ^ 63 - 1) in R. lia.
+    - exact (Integers.unsigned_range x).
 Qed.
 
-Lemma int_to_i64_out_of_range : forall z, z < - 2 ^ 63 \/ 2 ^ 63 - 1 < z -> int_to_i64 z = None.
+Lemma int_val_repr : forall s z, int_min s <= z < int_end s -> int_val s (Integers.repr z) = z.
 Proof.
-    intros z Hz. unfold int_to_i64.
-    destruct (Z.eqb_spec (Integers.signed (@Integers.repr 64 z)) z) as [E|_]; [|reflexivity].
-    pose proof (Integers.signed_range (@Integers.repr 64 z)) as R.
-    change (@Integers.min_signed 64) with (- 2 ^ 63) in R.
-    change (@Integers.max_signed 64) with (2 ^ 63 - 1) in R.
-    rewrite E in R. lia.
+    intros [] z Hz; cbn [int_min int_end int_val] in *.
+    - apply Integers.signed_repr.
+      change (@Integers.min_signed 64) with (- 2 ^ 63).
+      change (@Integers.max_signed 64) with (2 ^ 63 - 1). lia.
+    - apply Integers.unsigned_repr. change (@Integers.max_unsigned 64) with (2 ^ 64 - 1). lia.
+Qed.
+
+Lemma int_of_Z_val : forall s z,
+    int_of_Z s z = if int_val s (Integers.repr z) =? z then Some (Integers.repr z) else None.
+Proof. intros [] z; reflexivity. Qed.
+
+Lemma int_of_Z_in_range : forall s z, int_min s <= z < int_end s -> int_of_Z s z = Some (Integers.repr z).
+Proof.
+    intros s z Hz. rewrite int_of_Z_val, int_val_repr, Z.eqb_refl by assumption. reflexivity.
+Qed.
+
+Lemma int_of_Z_out_of_range : forall s z, z < int_min s \/ int_end s <= z -> int_of_Z s z = None.
+Proof.
+    intros s z Hz. rewrite int_of_Z_val.
+    destruct (Z.eqb_spec (int_val s (Integers.repr z)) z) as [E|_]; [|reflexivity].
+    pose proof (int_val_range s (Integers.repr z)) as R. rewrite E in R. lia.
 Qed.
 
 Lemma f64_to_int_round_trips : forall f,
@@ -182,21 +223,21 @@ Proof.
     destruct (ZofB 53 1024 f) as [z|]; [|reflexivity]. rewrite cmp_eq_sym. reflexivity.
 Qed.
 
-(** Converting an i64 to a double rounds it, but the bounds themselves are doubles. *)
-Lemma i64_to_f64_bounds : forall z, - 2 ^ 63 <= z <= 2 ^ 63 - 1 ->
+(** Converting an integer to a double rounds it, but the bounds themselves are doubles. *)
+Lemma int_to_f64_bounds : forall s z, int_min s <= z < int_end s ->
     is_finite _ _ (f64_of_Z z) = true /\
-    (IZR (- 2 ^ 63) <= B2R _ _ (f64_of_Z z) <= IZR (2 ^ 63))%R.
+    (IZR (int_min s) <= B2R _ _ (f64_of_Z z) <= IZR (int_end s))%R.
 Proof.
-    intros z Hz. unfold f64_of_Z.
+    intros s z Hz.
     destruct (BofZ_finite 53 1024 eq_refl eq_refl z) as (A & B & _).
-    { transitivity (2 ^ 63); [lia|]. apply Z.leb_le. reflexivity. }
-    split; [assumption|]. rewrite A.
-    destruct (integer_representable_2p 53 1024 eq_refl eq_refl 63) as [_ G]; [lia|].
+    { transitivity (2 ^ 64); [destruct s; cbn [int_min int_end] in Hz; lia|]. apply Z.leb_le. reflexivity. }
+    fold (f64_of_Z z) in A, B. split; [assumption|]. rewrite A.
     assert (V : Valid_exp (SpecFloat.fexp 53 1024)) by (apply FLT_exp_valid; reflexivity).
     split.
     - apply round_ge_generic; [exact V | apply valid_rnd_N | | apply IZR_le; lia].
-      rewrite opp_IZR. apply generic_format_opp, G.
-    - apply round_le_generic; [exact V | apply valid_rnd_N | exact G | apply IZR_le; lia].
+      rewrite <- (proj1 (int_min_representable s)). apply generic_format_B2R.
+    - apply round_le_generic; [exact V | apply valid_rnd_N | | apply IZR_le; lia].
+      rewrite <- (proj1 (int_end_representable s)). apply generic_format_B2R.
 Qed.
 
 (** ** Literals and NaNs *)
@@ -265,65 +306,65 @@ Qed.
 
 (** ** Float to integer *)
 
-Lemma in_i64_ZofB : forall f, in_i64 f = true ->
-    exists z, ZofB 53 1024 f = Some z /\ - 2 ^ 63 <= z <= 2 ^ 63 - 1.
+Lemma in_range_ZofB : forall s f, in_range s f = true ->
+    exists z, ZofB 53 1024 f = Some z /\ int_min s <= z < int_end s.
 Proof.
-    intros f H. apply in_i64_true in H as (Hf & Hlo & Hhi).
+    intros s f H. apply in_range_true in H as (Hf & Hlo & Hhi).
     exists (Ztrunc (B2R _ _ f)). split; [apply ZofB_finite, Hf|].
-    apply Ztrunc_ge in Hlo. apply Ztrunc_lt in Hhi; [lia | reflexivity].
+    split; [apply Ztrunc_ge, Hlo | apply Ztrunc_lt; [destruct s; reflexivity | exact Hhi]].
 Qed.
 
-Lemma f64_to_i64_correct : forall f,
-    match f64_to_int f with Some z => int_to_i64 z | None => None end
-    = if (if in_i64 f then round_trips f else false)
+Lemma f64_to_int_correct : forall s f,
+    match f64_to_int f with Some z => int_of_Z s z | None => None end
+    = if (if in_range s f then round_trips f else false)
       then option_map Integers.repr (ZofB 53 1024 f)
       else None.
 Proof.
-    intros f. rewrite f64_to_int_round_trips. destruct (in_i64 f) eqn:R.
-    - destruct (in_i64_ZofB f R) as (z & -> & Hz).
-      destruct (round_trips f); [|reflexivity]. apply int_to_i64_in_range, Hz.
+    intros s f. rewrite f64_to_int_round_trips. destruct (in_range s f) eqn:R.
+    - destruct (in_range_ZofB s f R) as (z & -> & Hz).
+      destruct (round_trips f); [|reflexivity]. apply int_of_Z_in_range, Hz.
     - destruct (round_trips f) eqn:T; [|reflexivity]. unfold round_trips in T.
       destruct (is_finite _ _ f) eqn:Hf; [|rewrite ZofB_not_finite by assumption; reflexivity].
       rewrite ZofB_finite in * by assumption.
-      apply int_to_i64_out_of_range.
-      destruct (in_i64_false f R Hf) as [H|H]; [left | right; apply Ztrunc_ge in H; lia].
+      apply int_of_Z_out_of_range.
+      destruct (in_range_false s f R Hf) as [H|H]; [left | right; apply Ztrunc_ge, H].
       pose proof (Ztrunc_le_IZR _ _ (Rlt_le _ _ H)) as L.
-      destruct (Z.eq_dec (Ztrunc (B2R _ _ f)) (- 2 ^ 63)) as [E|]; [exfalso | lia].
-      (* -2^63 is a double, and f is less than it *)
-      rewrite E in T. destruct (opp_pow2_representable 63) as [N1 N2]; [lia|].
+      destruct (Z.eq_dec (Ztrunc (B2R _ _ f)) (int_min s)) as [E|]; [exfalso | lia].
+      (* int_min is a double, and f is less than it *)
+      rewrite E in T. destruct (int_min_representable s) as [N1 N2].
       apply cmp_eq_iff in T; [|assumption..]. rewrite <- T, N1 in H. exact (Rlt_irrefl _ H).
 Qed.
 
 (** ** Integer to float *)
 
-Lemma i64_to_f64_ZofB : forall z, - 2 ^ 63 <= z <= 2 ^ 63 - 1 ->
-    Float.cmp Integers.Clt (f64_of_Z z) (f64_of_Z (2 ^ 63)) = true ->
-    exists z', ZofB 53 1024 (f64_of_Z z) = Some z' /\ - 2 ^ 63 <= z' <= 2 ^ 63 - 1.
+Lemma int_to_f64_ZofB : forall s z, int_min s <= z < int_end s ->
+    Float.cmp Integers.Clt (f64_of_Z z) (f64_of_Z (int_end s)) = true ->
+    exists z', ZofB 53 1024 (f64_of_Z z) = Some z' /\ int_min s <= z' < int_end s.
 Proof.
-    intros z Hz Hlt. destruct (i64_to_f64_bounds z Hz) as (Hf & Hlo & _).
-    destruct (pow2_representable 63) as [P1 P2]; [lia|].
+    intros s z Hz Hlt. destruct (int_to_f64_bounds s z Hz) as (Hf & Hlo & _).
+    destruct (int_end_representable s) as [P1 P2].
     apply cmp_lt_iff in Hlt; [|assumption..]. rewrite P1 in Hlt.
     exists (Ztrunc (B2R _ _ (f64_of_Z z))). split; [apply ZofB_finite, Hf|].
-    apply Ztrunc_ge in Hlo. apply Ztrunc_lt in Hlt; [lia | reflexivity].
+    split; [apply Ztrunc_ge, Hlo | apply Ztrunc_lt; [destruct s; reflexivity | exact Hlt]].
 Qed.
 
-Lemma i64_to_f64_correct : forall z, - 2 ^ 63 <= z <= 2 ^ 63 - 1 ->
+Lemma int_to_f64_correct : forall s z, int_min s <= z < int_end s ->
     int_to_f64 z
-    = if (if Float.cmp Integers.Clt (f64_of_Z z) (f64_of_Z (2 ^ 63))
+    = if (if Float.cmp Integers.Clt (f64_of_Z z) (f64_of_Z (int_end s))
           then match ZofB 53 1024 (f64_of_Z z) with Some z' => z' =? z | None => false end
           else false)
       then Some (f64_of_Z z)
       else None.
 Proof.
-    intros z Hz. unfold int_to_f64. cbv zeta. fold (f64_of_Z z).
-    destruct (Float.cmp Integers.Clt (f64_of_Z z) (f64_of_Z (2 ^ 63))) eqn:C;
+    intros s z Hz. unfold int_to_f64. cbv zeta. fold (f64_of_Z z).
+    destruct (Float.cmp Integers.Clt (f64_of_Z z) (f64_of_Z (int_end s))) eqn:C;
         [destruct (ZofB 53 1024 (f64_of_Z z)); reflexivity|].
-    (* z is rounded up to 2^63, so converting it back does not give z *)
-    destruct (i64_to_f64_bounds z Hz) as (Hf & _ & _).
-    destruct (pow2_representable 63) as [P1 P2]; [lia|].
+    (* z is rounded up to int_end, so converting it back does not give z *)
+    destruct (int_to_f64_bounds s z Hz) as (Hf & _ & _).
+    destruct (int_end_representable s) as [P1 P2].
     rewrite ZofB_finite by assumption.
     destruct (Z.eqb_spec (Ztrunc (B2R _ _ (f64_of_Z z))) z) as [E|]; [exfalso | reflexivity].
-    destruct (Rlt_or_le (B2R _ _ (f64_of_Z z)) (B2R _ _ (f64_of_Z (2 ^ 63)))) as [H|H].
+    destruct (Rlt_or_le (B2R _ _ (f64_of_Z z)) (B2R _ _ (f64_of_Z (int_end s)))) as [H|H].
     - apply cmp_lt_iff in H; [|assumption..]. congruence.
     - rewrite P1 in H. apply Ztrunc_ge in H. lia.
 Qed.
