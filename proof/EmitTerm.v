@@ -632,6 +632,7 @@ Section Terms.
         members_ok vs ms n env -> emits (emit_struct ms) (Ret (struct_of_values vs)) n env repr_ok.
     Proof.
         intros * H. unfold emit_struct.
+        destruct (negb _); [apply emits_error |].
         destruct (existsb _ ms) eqn:Hunit; [apply emits_error |].
         destruct (members_values H Hunit) as (ds & Hrel & Hhas). cbv zeta.
         destruct ms as [| m ms0]; cbv iota.

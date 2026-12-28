@@ -209,7 +209,11 @@ Proof.
       exact (ST_BinOp ctx op lhs rhs lhs_ty rhs_ty ty
                 (IHlhs _ eq_refl) (IHrhs _ eq_refl) H).
     - constructor. exact H.
-    - injection H as <-. constructor.
+    - cbn in H.
+      destruct (type_of ctx tm) as [from |]; [| discriminate].
+      destruct (can_cast from cast_ty) eqn:Hcast; [| discriminate].
+      injection H as <-.
+      exact (ST_Cast ctx cast_ty tm from (IHtm _ eq_refl) Hcast).
     - rewrite type_of_struct in H.
       destruct (no_dup_names (map snd ms)) eqn:Hnd; [| discriminate].
       destruct (members_loop ctx ms) as [fs |] eqn:Hfs; [| discriminate].
@@ -248,7 +252,8 @@ Proof.
     - reflexivity.
     - cbn. erewrite IHlhs by eassumption. erewrite IHrhs by eassumption. assumption.
     - assumption.
-    - reflexivity.
+    - cbn. erewrite IHtm by eassumption.
+      match goal with Hcast : can_cast _ _ = true |- _ => rewrite Hcast end. reflexivity.
     - rewrite type_of_struct.
       match goal with Hnd : NoDup _ |- _ => rewrite (proj2 (no_dup_names_spec _) Hnd) end.
       assert (Ems : members_loop ctx ms = Some fs).

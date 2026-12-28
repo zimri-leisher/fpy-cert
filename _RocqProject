@@ -34,5 +34,7 @@ proof/EmitLogic.v
 proof/EmitTerm.v
 proof/EmitTop.v
 proof/EmitLLVMProof.v
+proof/EmitComplete.v
+proof/EmitSound.v
 proof/CompilerFacts.v
 extraction/Extract.v

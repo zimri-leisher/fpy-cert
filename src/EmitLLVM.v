@@ -5,7 +5,7 @@ From Stdlib Require Import ZArith String List.
 From ExtLib Require Import Structures.Monads.
 From Flocq Require Import IEEE754.Binary.
 From Vellvm Require Import Floats IEEE754_extra Syntax Semantics Params ParamsV IPtrInfinite Interfaces.Memory.
-From FpyCert Require Import Syntax State.
+From FpyCert Require Import Syntax State SyntacticTyping.
 
 Import ListNotations MonadNotation.
 Local Open Scope string_scope.
@@ -289,7 +289,9 @@ Definition emit_aggregate (t : typ) (elems : list (typ * exp typ)) : Emit (exp t
     emit_inserts t EXP_Poison 0 elems.
 
 Definition emit_struct (members : list (Rep * exp typ * name)) : Emit (Rep * exp typ) :=
-    if existsb (fun m => is_unit (fst (fst m))) members
+    if negb (no_dup_names (map snd members))
+    then emit_error (EE_IllTyped "struct with two members of the same name")
+    else if existsb (fun m => is_unit (fst (fst m))) members
     then emit_error (EE_Unsupported "unit member of a struct")
     else
         let r := R_Struct (map (fun m => (fst (fst m), snd m)) members) in

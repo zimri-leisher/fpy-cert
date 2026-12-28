@@ -13,6 +13,16 @@ Definition bin_op_result_type (op : BinOp) (t1 t2 : Ty) : option Ty :=
         | _, _ => None
     end.
 
+(* Whether a value of type `from` can be cast to type `to`. These are the casts which
+[eval_cast] evaluates. *)
+Definition can_cast (from to : Ty) : bool :=
+    match from, to with
+    | T_Unit, T_Unit
+    | T_Bool, T_Bool => true
+    | (T_I64 | T_U64 | T_F64), (T_I64 | T_U64 | T_F64) => true
+    | _, _ => false
+    end.
+
 Fixpoint no_dup_names (xs : list string) : bool :=
     match xs with
     | nil => true
@@ -38,7 +48,9 @@ Fixpoint type_of (ctx : tlm_ctx) (t : Term) : option Ty :=
         rhs_type <- type_of ctx rhs ;;
         bin_op_result_type op lhs_type rhs_type
     | t_tlm_ident i => ctx i
-    | t_cast ty tm => Some ty
+    | t_cast ty tm =>
+        from <- type_of ctx tm ;;
+        if can_cast from ty then Some ty else None
     | t_struct ms =>
         if no_dup_names (map snd ms) then
             fs <- (
@@ -109,7 +121,9 @@ Inductive syn_typed (ctx : tlm_ctx) : Term -> Ty -> Prop :=
         bin_op_result_type o T1 T2 = Some T3 ->
         syn_typed ctx (t_bin_op o t1 t2) T3
     | ST_Cast :
-        forall ty tm,
+        forall ty tm from,
+        syn_typed ctx tm from ->
+        can_cast from ty = true ->
         syn_typed ctx (t_cast ty tm) ty
     | ST_Struct :
         forall ms fs,
