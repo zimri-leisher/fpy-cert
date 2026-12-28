@@ -15,20 +15,40 @@ Local Open Scope monad_scope.
 (* Representation of Fpy values in LLVM *)
 
 (* How the values of an Fpy type are represented in LLVM *)
-Variant Rep : Set :=
+Inductive Rep : Set :=
     | R_Unit
     | R_Bool
     | R_I64
     | R_U64
     | R_F64
+    (* an LLVM struct with one field for each member, in the same order *)
+    | R_Struct (members : list (Rep * name))
+    (* an LLVM array with len elements *)
+    | R_Array (elem : Rep) (len : nat)
     .
 
-Definition typ_of_rep (r : Rep) : typ :=
+Lemma Rep_eq_dec : forall a b : Rep, {a = b} + {a <> b}.
+Proof.
+    fix IH 1. decide equality.
+    - apply list_eq_dec. decide equality. apply string_dec.
+    - apply Nat.eq_dec.
+Defined.
+
+Fixpoint typ_of_rep (r : Rep) : typ :=
     match r with
     | R_Unit => TYPE_Void
     | R_Bool => TYPE_I 1
     | R_I64 | R_U64 => TYPE_I 64
     | R_F64 => TYPE_FP FP_double
+    | R_Struct ms => TYPE_Struct (map (fun m => typ_of_rep (fst m)) ms)
+    | R_Array r' len => TYPE_Array (N.of_nat len) (typ_of_rep r')
+    end.
+
+(* LLVM's void has no values, so a unit can't be inside a struct or an array *)
+Definition is_unit (r : Rep) : bool :=
+    match r with
+    | R_Unit => true
+    | _ => false
     end.
 
 
@@ -44,6 +64,7 @@ If a telemetry channel has no value, then the host ends the program instead of r
 from @tlm. Fpy's @tlm writes the value to memory, but a call to an external function can't
 write to memory in Vellvm. *)
 
+Definition out_of_bounds_code : Z := 11. (* ARRAY_OUT_OF_BOUNDS *)
 Definition overflow_code : Z := 12. (* ARITHMETIC_OVERFLOW *)
 Definition inexact_code : Z := 21. (* Fpy doesn't have this one *)
 
@@ -248,6 +269,132 @@ Definition emit_cast (ty : Ty) (r : Rep) (e : exp typ) : Emit (Rep * exp typ) :=
     | _, _ => emit_error (EE_IllTyped "operand of cast")
     end.
 
+
+(* Structs and arrays. They are LLVM values and not memory: `insertvalue` gives a copy of a
+struct or an array with one position changed, and `extractvalue` gives what is at one
+position. *)
+
+(* agg with elems at the positions from k on *)
+Fixpoint emit_inserts (t : typ) (agg : exp typ) (k : Z) (elems : list (typ * exp typ)) : Emit (exp typ) :=
+    match elems with
+    | [] => ret agg
+    | elem :: elems' =>
+        agg' <- emit_op (OP_InsertValue (t, agg) elem [Z.to_num_int k]) ;;
+        emit_inserts t agg' (k + 1) elems'
+    end.
+
+(* The value of type t whose positions are elems. It starts as poison, and every position
+is then written. *)
+Definition emit_aggregate (t : typ) (elems : list (typ * exp typ)) : Emit (exp typ) :=
+    emit_inserts t EXP_Poison 0 elems.
+
+Definition emit_struct (members : list (Rep * exp typ * name)) : Emit (Rep * exp typ) :=
+    if existsb (fun m => is_unit (fst (fst m))) members
+    then emit_error (EE_Unsupported "unit member of a struct")
+    else
+        let r := R_Struct (map (fun m => (fst (fst m), snd m)) members) in
+        match members with
+        | [] => ret (r, EXP_Struct [])
+        | _ =>
+            v <- emit_aggregate (typ_of_rep r) (map (fun m => (typ_of_rep (fst (fst m)), snd (fst m))) members) ;;
+            ret (r, v)
+        end.
+
+(* All the elements have the representation of the first *)
+Definition emit_array (elems : list (Rep * exp typ)) : Emit (Rep * exp typ) :=
+    match elems with
+    | [] => emit_error (EE_IllTyped "array with no elements")
+    | (r, _) :: _ =>
+        if is_unit r
+        then emit_error (EE_Unsupported "unit element of an array")
+        else if forallb (fun elem => if Rep_eq_dec (fst elem) r then true else false) elems
+        then
+            let ra := R_Array r (length elems) in
+            v <- emit_aggregate (typ_of_rep ra) (map (fun elem => (typ_of_rep r, snd elem)) elems) ;;
+            ret (ra, v)
+        else emit_error (EE_IllTyped "array elements of different types")
+    end.
+
+(* The position and representation of the first member called x. k is the position of the
+first of ms. *)
+Fixpoint find_member (ms : list (Rep * name)) (x : name) (k : Z) : option (Z * Rep) :=
+    match ms with
+    | [] => None
+    | (r, nm) :: ms' => if String.eqb nm x then Some (k, r) else find_member ms' x (k + 1)
+    end.
+
+Definition emit_struct_elim (r : Rep) (e : exp typ) (x : name) : Emit (Rep * exp typ) :=
+    match r with
+    | R_Struct ms =>
+        match find_member ms x 0 with
+        | Some (k, r') =>
+            v <- emit_op (OP_ExtractValue (typ_of_rep r, e) [Z.to_num_int k]) ;;
+            ret (r', v)
+        | None => emit_error (EE_IllTyped "struct without a member of this name")
+        end
+    | _ => emit_error (EE_IllTyped "member of a value which is not a struct")
+    end.
+
+(* The element of arr at position idx, which is from k up to k + n. `extractvalue` only
+takes a position which is a constant, so this reads every element from k on and selects
+the one at idx. *)
+Fixpoint emit_select_elem (arr_t elem_t : typ) (arr idx : exp typ) (k : Z) (n : nat) : Emit (exp typ) :=
+    here <- emit_op (OP_ExtractValue (arr_t, arr) [Z.to_num_int k]) ;;
+    match n with
+    | O => ret here
+    | S n' =>
+        later <- emit_select_elem arr_t elem_t arr idx (k + 1) n' ;;
+        is_here <- emit_op (OP_ICmp false LLVMAst.Eq i64 idx (int_lit k)) ;;
+        emit_op (OP_Select (i1, is_here) (elem_t, here) (elem_t, later))
+    end.
+
+Definition emit_array_elim (ra : Rep) (ea : exp typ) (ri : Rep) (ei : exp typ) : Emit (Rep * exp typ) :=
+    match ra, ri with
+    | R_Array r (S n), R_I64 =>
+        let len := Z.of_nat (S n) in
+        if fits_i64 len
+        then
+            (* an index below zero counts from the end *)
+            neg <- emit_op (OP_ICmp false Slt i64 ei (int_lit 0)) ;;
+            from_end <- emit_op (OP_IBinop (LLVMAst.Add false false) i64 ei (int_lit len)) ;;
+            pos <- emit_op (OP_Select (i1, neg) (i64, from_end) (i64, ei)) ;;
+            (* 0 <= pos < len, because a pos below zero is a large unsigned integer *)
+            ok <- emit_op (OP_ICmp false Ult i64 pos (int_lit len)) ;;
+            emit_check ok out_of_bounds_code ;;
+            v <- emit_select_elem (typ_of_rep ra) (typ_of_rep r) ea pos 0 n ;;
+            ret (r, v)
+        else emit_error (EE_Unsupported "array with 2^63 or more elements")
+    (* emit_array makes no such array *)
+    | R_Array _ O, R_I64 => emit_error (EE_IllTyped "element of an array with no elements")
+    | R_Array _ _, _ => emit_error (EE_IllTyped "index which is not an I64")
+    | _, _ => emit_error (EE_IllTyped "element of a value which is not an array")
+    end.
+
+(* The members of a struct, in order. emit is a parameter outside of the fix so that the
+termination checker accepts passing emit_term to it. *)
+Definition emit_members (emit : Term -> Emit (Rep * exp typ))
+    : list (Term * name) -> Emit (list (Rep * exp typ * name)) :=
+    fix go ms :=
+        match ms with
+        | [] => ret []
+        | (tm, nm) :: ms' =>
+            '(r, e) <- emit tm ;;
+            rest <- go ms' ;;
+            ret ((r, e, nm) :: rest)
+        end.
+
+(* The elements of an array, in order *)
+Definition emit_elems (emit : Term -> Emit (Rep * exp typ))
+    : list Term -> Emit (list (Rep * exp typ)) :=
+    fix go es :=
+        match es with
+        | [] => ret []
+        | tm :: es' =>
+            re <- emit tm ;;
+            rest <- go es' ;;
+            ret (re :: rest)
+        end.
+
 (* The instructions which evaluate t, and the representation and value of the result *)
 Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
     match t with
@@ -278,8 +425,19 @@ Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
     | t_cast ty t' =>
         '(r, e) <- emit_term ctx t' ;;
         emit_cast ty r e
-    | t_struct _ | t_array _ | t_struct_elim _ _ | t_array_elim _ _ =>
-        emit_error (EE_Unsupported "structs and arrays")
+    | t_struct ms =>
+        members <- emit_members (emit_term ctx) ms ;;
+        emit_struct members
+    | t_array es =>
+        elems <- emit_elems (emit_term ctx) es ;;
+        emit_array elems
+    | t_struct_elim t' x =>
+        '(r, e) <- emit_term ctx t' ;;
+        emit_struct_elim r e x
+    | t_array_elim a idx =>
+        '(ra, ea) <- emit_term ctx a ;;
+        '(ri, ei) <- emit_term ctx idx ;;
+        emit_array_elim ra ea ri ei
     end.
 
 

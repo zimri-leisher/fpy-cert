@@ -1,11 +1,12 @@
 (** What the LLVM operations used by [EmitLLVM] compute, in terms of the
     integers and floats that the registers represent. *)
 
-From Stdlib Require Import ZArith Bool Lia Eqdep_dec.
+From Stdlib Require Import ZArith NArith Bool Lia Eqdep_dec List.
 From Flocq Require Import IEEE754.Binary.
 From Vellvm Require Import Floats IEEE754_extra Integers Syntax Semantics Semantics.VellvmFloats Semantics.Operations.Conversion Params.
 From FpyCert Require Import VellvmRun Syntax Denote EmitLLVM EmitFloats.
 
+Import ListNotations.
 Local Open Scope Z_scope.
 
 #[local] Existing Instance VellvmRun.Pa.
@@ -83,6 +84,14 @@ Proof.
     intros. cbn. same_width w. unfold Integers.ltu, dvB.
     destruct (Rocqlib.zlt (Integers.unsigned x) (Integers.unsigned y));
       destruct (Z.leb_spec (Integers.unsigned y) (Integers.unsigned x)); try lia; reflexivity.
+Qed.
+
+Lemma eval_ult : forall w (x y : @Integers.bit_int w),
+    eval_icmp false Ult (dvI w x) (dvI w y) = raise_ret (dvB (Integers.unsigned x <? Integers.unsigned y)).
+Proof.
+    intros. cbn. same_width w. unfold Integers.ltu, dvB.
+    destruct (Rocqlib.zlt (Integers.unsigned x) (Integers.unsigned y));
+      destruct (Z.ltb_spec (Integers.unsigned x) (Integers.unsigned y)); try lia; reflexivity.
 Qed.
 
 Lemma eval_eq : forall w (x y : @Integers.bit_int w),
@@ -172,4 +181,161 @@ Proof.
       - unfold ordered64, not_nan64 in Ho. apply andb_false_iff in Ho.
         rewrite !negb_false_iff in Ho. exact Ho. }
     exact E.
+Qed.
+
+(** ** Structs and arrays *)
+
+Notation POISON := (DVALUE_Base DVALUE_Poison).
+
+(* Vellvm's [split] finds a position of a list *)
+Lemma split_h_app : forall A (l1 : list A) x l2 pre,
+    split_h pre (Z.of_nat (length l1)) (l1 ++ x :: l2) = Some (pre ++ l1, x, l2).
+Proof.
+    induction l1 as [| a l1 IH]; intros x l2 pre.
+    - cbn. rewrite app_nil_r. reflexivity.
+    - cbn [length app split_h].
+      replace (Z.of_nat (S (length l1)) =? 0) with false by (symmetry; apply Z.eqb_neq; lia).
+      replace (Z.of_nat (S (length l1)) - 1) with (Z.of_nat (length l1)) by lia.
+      rewrite IH, <- app_assoc. reflexivity.
+Qed.
+
+Lemma split_app : forall A (l1 : list A) x l2,
+    split [] (Z.of_nat (length l1)) (l1 ++ x :: l2) = Some (l1, x, l2).
+Proof.
+    intros. unfold split.
+    replace (Z.of_nat (length l1) <? 0) with false by (symmetry; apply Z.ltb_ge; lia).
+    apply split_h_app.
+Qed.
+
+Lemma split_nth : forall A (l : list A) n x, nth_error l n = Some x ->
+    exists pre post, split [] (Z.of_nat n) l = Some (pre, x, post).
+Proof.
+    intros * H. destruct (nth_error_split l n H) as (l1 & l2 & -> & <-).
+    exists l1, l2. apply split_app.
+Qed.
+
+(* `extractvalue` reads a position *)
+Lemma extract_struct : forall ts ds n d, (n < length ts)%nat -> nth_error ds n = Some d ->
+    extract_value (DTYPE_Struct false ts) (DVALUE_Struct false ds) [Z.of_nat n] = raise_ret d.
+Proof.
+    intros * Hn Hd.
+    destruct (nth_error ts n) as [t |] eqn:Ht; [| apply nth_error_None in Ht; lia].
+    destruct (split_nth _ _ _ _ Ht) as (pre_t & post_t & Et).
+    destruct (split_nth _ _ _ _ Hd) as (pre & post & Ed).
+    cbn. rewrite Et. cbn. rewrite Ed. reflexivity.
+Qed.
+
+Lemma extract_array : forall sz t ds n d, nth_error ds n = Some d ->
+    extract_value (DTYPE_Array false sz t) (DVALUE_Array false ds) [Z.of_nat n] = raise_ret d.
+Proof.
+    intros * Hd. destruct (split_nth _ _ _ _ Hd) as (pre & post & Ed).
+    cbn. rewrite Ed. reflexivity.
+Qed.
+
+(* `insertvalue` writes a position. Into poison, it gives a value whose other positions
+   are poison. *)
+Lemma map_poison : forall A (l : list A), map (fun _ => POISON) l = repeat POISON (length l).
+Proof. induction l as [| a l IH]; [reflexivity |]. cbn. rewrite IH. reflexivity. Qed.
+
+Lemma repeatN_repeat : forall A (x : A) n, ListUtil.repeatN (N.of_nat n) x = repeat x n.
+Proof.
+    intros. unfold ListUtil.repeatN. induction n as [| n IH]; [reflexivity |].
+    rewrite Nat2N.inj_succ, N.recursion_succ; [| reflexivity | intros ? ? -> ? ? ->; reflexivity].
+    rewrite IH. reflexivity.
+Qed.
+
+Lemma insert_struct_first : forall t ts d,
+    insert_value (DTYPE_Struct false (t :: ts)) POISON d [0]
+    = raise_ret (DVALUE_Struct false (d :: repeat POISON (length ts))).
+Proof. intros. cbn. rewrite map_poison. reflexivity. Qed.
+
+Lemma insert_struct_at : forall ts pre x post d, (length pre < length ts)%nat ->
+    insert_value (DTYPE_Struct false ts) (DVALUE_Struct false (pre ++ x :: post)) d [Z.of_nat (length pre)]
+    = raise_ret (DVALUE_Struct false (pre ++ d :: post)).
+Proof.
+    intros * Hn.
+    destruct (nth_error ts (length pre)) as [t |] eqn:Ht; [| apply nth_error_None in Ht; lia].
+    destruct (split_nth _ _ _ _ Ht) as (pre_t & post_t & Et).
+    cbn. rewrite Et. cbn. rewrite split_app. reflexivity.
+Qed.
+
+Lemma insert_array_first : forall t n d,
+    insert_value (DTYPE_Array false (N.of_nat (S n)) t) POISON d [0]
+    = raise_ret (DVALUE_Array false (d :: repeat POISON n)).
+Proof.
+    intros. cbn [insert_value]. unfold split_indices.
+    replace (0 <? Z.of_N (N.of_nat (S n))) with true by (symmetry; apply Z.ltb_lt; lia).
+    replace (Z.to_N (Z.of_N (N.of_nat (S n)) - (0 + 1))) with (N.of_nat n) by lia.
+    cbn. rewrite repeatN_repeat. reflexivity.
+Qed.
+
+Lemma insert_array_at : forall sz t pre x post d,
+    insert_value (DTYPE_Array false sz t) (DVALUE_Array false (pre ++ x :: post)) d [Z.of_nat (length pre)]
+    = raise_ret (DVALUE_Array false (pre ++ d :: post)).
+Proof. intros. cbn. rewrite split_app. reflexivity. Qed.
+
+(* A struct or an array while it is being built: the positions `done` are written and
+   `rest` more are not. mk is [DVALUE_Struct false] or [DVALUE_Array false]. *)
+Definition partial (mk : list dvalue -> dvalue) (done : list dvalue) (rest : nat) : dvalue :=
+    match done with
+    | [] => POISON
+    | _ => mk (done ++ repeat POISON rest)
+    end.
+
+Lemma insert_struct : forall ts done d rest, length ts = (length done + S rest)%nat ->
+    insert_value (DTYPE_Struct false ts) (partial (DVALUE_Struct false) done (S rest)) d [Z.of_nat (length done)]
+    = raise_ret (partial (DVALUE_Struct false) (done ++ [d]) rest).
+Proof.
+    intros * Hlen. destruct done as [| d0 done].
+    - destruct ts as [| t ts]; [discriminate |]. cbn [partial length app Z.of_nat].
+      rewrite insert_struct_first. cbn in Hlen. injection Hlen as ->. reflexivity.
+    - cbn [partial repeat]. rewrite insert_struct_at by lia.
+      cbn [partial app]. rewrite <- app_assoc. reflexivity.
+Qed.
+
+Lemma insert_array : forall t done d rest,
+    insert_value (DTYPE_Array false (N.of_nat (length done + S rest)) t)
+        (partial (DVALUE_Array false) done (S rest)) d [Z.of_nat (length done)]
+    = raise_ret (partial (DVALUE_Array false) (done ++ [d]) rest).
+Proof.
+    intros. destruct done as [| d0 done].
+    - cbn [partial length app Z.of_nat Nat.add]. apply insert_array_first.
+    - cbn [partial repeat]. rewrite insert_array_at.
+      cbn [partial app]. rewrite <- app_assoc. reflexivity.
+Qed.
+
+(** ** The index of an array element *)
+
+Lemma unsigned_of_signed : forall x : @Integers.bit_int 64,
+    Integers.unsigned x = if Integers.signed x <? 0 then Integers.signed x + 2 ^ 64 else Integers.signed x.
+Proof.
+    intros. pose proof (Integers.unsigned_range x) as Hx. unfold Integers.signed.
+    change (@Integers.modulus 64) with (2 ^ 64) in *. change (@Integers.half_modulus 64) with (2 ^ 63).
+    destruct (Rocqlib.zlt _ _) as [H | H].
+    - rewrite (proj2 (Z.ltb_ge _ _)) by lia. reflexivity.
+    - rewrite (proj2 (Z.ltb_lt _ _)) by lia. lia.
+Qed.
+
+(* The emitted bounds check is the one of [eval_array_elim]: pos is the index after an
+   index below zero is counted from the end, as the code computes it, and i_pos is the same
+   in Z *)
+Lemma index_check_correct : forall (x : @Integers.bit_int 64) len, 0 < len < 2 ^ 63 ->
+    let pos := if Integers.signed x <? 0 then Integers.add x (Integers.repr len) else x in
+    let i_pos := if Integers.signed x <? 0 then Integers.signed x + len else Integers.signed x in
+    Integers.signed pos = i_pos /\
+    (Integers.unsigned pos <? Integers.unsigned (@Integers.repr 64 len)) = ((0 <=? i_pos) && (i_pos <? len))%bool.
+Proof.
+    intros x len Hlen pos i_pos.
+    pose proof (signed_fits 64 x) as Hx. unfold fits in Hx. change (Z.pos 64 - 1) with 63 in Hx.
+    assert (Hs : Integers.signed pos = i_pos).
+    { subst pos i_pos. destruct (Z.ltb_spec (Integers.signed x) 0); [| reflexivity].
+      rewrite Integers.add_signed, (signed_repr_fits 64 len) by (unfold fits; change (Z.pos 64 - 1) with 63; lia).
+      apply signed_repr_fits. unfold fits. change (Z.pos 64 - 1) with 63. lia. }
+    split; [exact Hs |].
+    pose proof (signed_fits 64 pos) as Hp. unfold fits in Hp. change (Z.pos 64 - 1) with 63 in Hp.
+    rewrite (unsigned_of_signed pos), Hs in *.
+    rewrite unsigned_repr64 by (unfold two64; lia).
+    destruct (Z.ltb_spec i_pos 0).
+    - replace (0 <=? i_pos) with false by (symmetry; apply Z.leb_gt; lia). apply Z.ltb_ge. lia.
+    - replace (0 <=? i_pos) with true by (symmetry; apply Z.leb_le; lia). reflexivity.
 Qed.

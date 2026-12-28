@@ -53,13 +53,15 @@ Definition show_emit_error (e : EmitError) : string :=
     | EE_Unsupported msg => "not supported: " ++ msg
     end.
 
-Definition show_rep (r : Rep) : string :=
+Fixpoint show_rep (r : Rep) : string :=
     match r with
     | R_Unit => "unit"
     | R_Bool => "bool"
     | R_I64 => "I64"
     | R_U64 => "U64"
     | R_F64 => "F64"
+    | R_Struct ms => "{" ++ String.concat ", " (map (fun m => snd m ++ ": " ++ show_rep (fst m)) ms) ++ "}"
+    | R_Array r' len => "[" ++ show_rep r' ++ " x " ++ show_N (N.of_nat len) ++ "]"
     end.
 
 (* The module as LLVM text, with a comment that says how to read what @main returns *)

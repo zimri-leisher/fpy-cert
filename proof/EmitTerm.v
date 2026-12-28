@@ -7,6 +7,8 @@ From ITree Require Import ITree ITreeFacts.
 From Vellvm Require Import Floats IEEE754_extra Integers Syntax Utils Params Semantics Semantics.VellvmFloats Interfaces.Memory ParamsV IPtrInfinite.
 From Vellvm Require Import Implementations.Memory Semantics.Operations.Conversion Numeric.Rocqlib.
 From FpyCert Require Import VellvmRun Syntax State Denote EmitLLVM RelateFpyToLLVM EmitFloats EmitEval EmitLogic.
+From FpyCert Require SyntacticTypingFacts.
+From Stdlib Require Classical_Prop.
 
 Import ListNotations ITreeNotations.
 Local Open Scope itree_scope.
@@ -87,6 +89,62 @@ Definition v_int (s : Sign) (x : @Integers.bit_int 64) : Value :=
 
 Lemma value_rel_int : forall s x, value_rel (rep_of_int s) (v_int s x) (dvI 64 x).
 Proof. intros [] x; [apply VR_I64 | apply VR_U64]. Qed.
+
+(** ** Structs and arrays as values *)
+
+(* A value is its term: which proof says that the term is a value doesn't matter *)
+Lemma value_ext : forall v v' : Value, val_term v = val_term v' -> v = v'.
+Proof.
+    intros [t H] [t' H'] E. cbn in E. subst t'. f_equal. apply Classical_Prop.proof_irrelevance.
+Qed.
+
+(* The first member called x *)
+Fixpoint find_value (vs : list (Value * name)) (x : name) : option Value :=
+    match vs with
+    | [] => None
+    | (v, nm) :: vs' => if String.eqb nm x then Some v else find_value vs' x
+    end.
+
+Lemma field_value_find : forall vs x H,
+    field_value (map (fun '(v, n) => (val_term v, n)) vs) x H = find_value vs x.
+Proof.
+    induction vs as [| [v nm] vs IH]; intros x H; [reflexivity |].
+    cbn. destruct (String.eqb nm x); [f_equal; apply value_ext; reflexivity | apply IH].
+Qed.
+
+Lemma get_member_struct : forall vs x, get_member (struct_of_values vs) x = find_value vs x.
+Proof. intros. unfold get_member, struct_of_values. cbn. apply field_value_find. Qed.
+
+(* The member which the emitter finds is the one which [get_member] finds *)
+Lemma find_member_spec : forall rs vs ds, members_rel rs vs ds -> forall x k0 k r,
+    find_member rs x k0 = Some (k, r) ->
+    exists i v d, k = k0 + Z.of_nat i /\ (i < length rs)%nat /\ nth_error ds i = Some d /\
+                  value_rel r v d /\ find_value vs x = Some v.
+Proof.
+    induction 1 as [| r0 v0 d0 x0 rs vs ds Hv Hrel IH]; intros x k0 k r Hfind; [discriminate |].
+    cbn [find_member find_value] in *. destruct (String.eqb x0 x).
+    - injection Hfind as <- <-. exists O, v0, d0. cbn [length nth_error]. repeat split; try lia; assumption.
+    - destruct (IH _ _ _ _ Hfind) as (i & v & d & -> & Hi & Hd & Hvr & Hfv).
+      exists (S i), v, d. cbn [length nth_error]. repeat split; try lia; assumption.
+Qed.
+
+Lemma values_of_terms_map : forall vs H, values_of_terms (map val_term vs) H = vs.
+Proof.
+    induction vs as [| v vs IH]; intros H; [reflexivity |].
+    cbn. f_equal; [apply value_ext; reflexivity | apply IH].
+Qed.
+
+Lemma array_elems_array : forall vs, array_elems (array_of_values vs) = Some vs.
+Proof. intros. unfold array_elems, array_of_values. cbn. f_equal. apply values_of_terms_map. Qed.
+
+(* A position of two related lists *)
+Lemma Forall2_nth : forall A B (R : A -> B -> Prop) l l' n a,
+    Forall2 R l l' -> nth_error l n = Some a -> exists b, nth_error l' n = Some b /\ R a b.
+Proof.
+    intros * H. revert n. induction H as [| x y l l' Hxy _ IH]; intros [| n] Hn; try discriminate.
+    - injection Hn as <-. exists y. split; [reflexivity | exact Hxy].
+    - apply IH, Hn.
+Qed.
 
 (** ** Sequences of instructions *)
 
@@ -176,6 +234,49 @@ Section Terms.
         apply ev_select; [apply Hc, H | apply Ha, H | apply Hb, H].
     Qed.
 
+    Lemma has_poison : forall n env top, has n env top EXP_Poison POISON.
+    Proof. intros * p env' _. apply ev_poison. Qed.
+
+    Lemma has_empty_struct : forall n env top, has n env top (EXP_Struct []) (DVALUE_Struct false []).
+    Proof. intros * p env' _. apply ev_empty_struct. Qed.
+
+    Lemma has_extractvalue : forall n env top t dt a k va v, typ_to_dtyp [] t = dt ->
+        has n env (Some dt) a va -> extract_value dt va [k] = raise_ret v ->
+        has n env top (OP_ExtractValue (t, a) [Z.to_num_int k]) v.
+    Proof.
+        intros * <- Ha Hv p env' H.
+        change (cv_exp (OP_ExtractValue (t, a) [Z.to_num_int k]))
+          with (OP_ExtractValue (typ_to_dtyp [] t, cv_exp a) [Z.to_num_int k] : exp dtyp).
+        eapply ev_extractvalue; [apply Ha, H |].
+        cbn [map]. unfold denote_int_syntax. rewrite of_to_num_int. exact Hv.
+    Qed.
+
+    Lemma has_insertvalue : forall n env top t dt te dte a e k va ve v,
+        typ_to_dtyp [] t = dt -> typ_to_dtyp [] te = dte ->
+        has n env (Some dt) a va -> has n env (Some dte) e ve ->
+        insert_value dt va ve [k] = raise_ret v ->
+        has n env top (OP_InsertValue (t, a) (te, e) [Z.to_num_int k]) v.
+    Proof.
+        intros * <- <- Ha He Hv p env' H.
+        change (cv_exp (OP_InsertValue (t, a) (te, e) [Z.to_num_int k]))
+          with (OP_InsertValue (typ_to_dtyp [] t, cv_exp a) (typ_to_dtyp [] te, cv_exp e) [Z.to_num_int k] : exp dtyp).
+        eapply ev_insertvalue; [apply Ha, H | apply He, H |].
+        cbn [map]. unfold denote_int_syntax. rewrite of_to_num_int. exact Hv.
+    Qed.
+
+    (* A select between values of any type *)
+    Lemma has_select_at : forall n env top t dt c a b (vc : bool) va vb, typ_to_dtyp [] t = dt ->
+        has n env (Some (DTYPE_I 1 : dtyp)) c (dvB vc) ->
+        has n env (Some dt) a va -> has n env (Some dt) b vb ->
+        has n env top (OP_Select (i1, c) (t, a) (t, b)) (if vc then va else vb).
+    Proof.
+        intros * <- Hc Ha Hb p env' H.
+        change (cv_exp (OP_Select (i1, c) (t, a) (t, b)))
+          with (OP_Select (typ_to_dtyp [] i1, cv_exp c) (typ_to_dtyp [] t, cv_exp a) (typ_to_dtyp [] t, cv_exp b)).
+        unfold i1. rewrite typ_to_dtyp_I.
+        apply ev_select; [apply Hc, H | apply Ha, H | apply Hb, H].
+    Qed.
+
     (** *** Tactics *)
 
     (* Everything which is known about operands still holds after more instructions *)
@@ -231,6 +332,13 @@ Section Terms.
     Tactic Notation "select" constr(Hc) constr(Ht) constr(Hf) "as" ident(x) ident(H) :=
         eapply emits_op;
         [ apply has_select; [apply Hc | apply Ht | apply Hf]
+        | let env' := fresh "env" in let Ha := fresh "Ha" in
+          intros x env' Ha H; match type of H with forall top, has ?n' _ _ _ _ => shift n' Ha end ].
+
+    (* One instruction, given the proof of what it computes *)
+    Tactic Notation "step" tactic3(tac) "as" ident(x) ident(H) :=
+        eapply emits_op;
+        [ tac
         | let env' := fresh "env" in let Ha := fresh "Ha" in
           intros x env' Ha H; match type of H with forall top, has ?n' _ _ _ _ => shift n' Ha end ].
 
@@ -455,11 +563,282 @@ Section Terms.
           match goal with H : same_f64 _ _ |- _ => exact (emits_f64_to_int (s := Unsigned) H He) end.
     Qed.
 
+    (** *** Structs and arrays *)
+
+    (* What is known about operands still holds after more instructions *)
+    Lemma has_all_mono : forall n n' env env' (elems : list (typ * exp typ)) ds, n <= n' -> agree n env env' ->
+        Forall2 (fun el d => has n env (Some (typ_to_dtyp [] (fst el))) (snd el) d) elems ds ->
+        Forall2 (fun el d => has n' env' (Some (typ_to_dtyp [] (fst el))) (snd el) d) elems ds.
+    Proof. intros * Hn Ha H. eapply Forall2_impl; [| exact H]. intros el d Hd. eapply has_mono; eauto. Qed.
+
+    (* The inserts which build a struct or an array. mk is [DVALUE_Struct false] or
+       [DVALUE_Array false], and the hypothesis about [insert_value] is [insert_struct] or
+       [insert_array]. *)
+    Lemma emits_inserts : forall A B (kont : exp typ -> Emit A) (u : itree AllE B) Q t dt (mk : list dvalue -> dvalue) total,
+        typ_to_dtyp [] t = dt ->
+        (forall done d rest, (length done + S rest)%nat = total ->
+            insert_value dt (partial mk done (S rest)) d [Z.of_nat (length done)]
+            = raise_ret (partial mk (done ++ [d]) rest)) ->
+        forall elems ds done agg k n env,
+        k = Z.of_nat (length done) ->
+        (length done + length elems)%nat = total ->
+        has n env (Some dt) agg (partial mk done (length elems)) ->
+        Forall2 (fun el d => has n env (Some (typ_to_dtyp [] (fst el))) (snd el) d) elems ds ->
+        (forall x n' env', n <= n' -> agree n env env' ->
+            has n' env' (Some dt) x (partial mk (done ++ ds) 0) -> emits (kont x) u n' env' Q) ->
+        emits (bind (emit_inserts t agg k elems) kont) u n env Q.
+    Proof.
+        intros * Hdt Hins. induction elems as [| [te e] elems IH]; intros ds done agg k n env Hk Htotal Hagg Hds Hkont;
+          inversion Hds as [| ? d ? ds' Hd Hds']; subst; cbn [emit_inserts length] in *.
+        - apply emits_ret_bind. apply Hkont; [lia | apply agree_refl |]. rewrite app_nil_r. exact Hagg.
+        - apply emits_assoc. eapply emits_op.
+          + eapply has_insertvalue; [reflexivity | reflexivity | exact Hagg | exact Hd |].
+            apply Hins. reflexivity.
+          + intros x env' Ha Hx.
+            eapply IH with (done := (done ++ [d])%list).
+            * rewrite length_app. cbn [length]. lia.
+            * rewrite length_app. cbn [length]. lia.
+            * apply Hx.
+            * eapply has_all_mono; [| exact Ha | exact Hds']. lia.
+            * intros x' n' env'' Hn' Ha' Hx'.
+              apply Hkont; [lia | eapply agree_trans; [| exact Ha | exact Ha']; lia |].
+              rewrite <- app_assoc in Hx'. exact Hx'.
+    Qed.
+
+    (* What is known about the members of a struct, and about the elements of an array,
+       after the code which computes them *)
+    Definition members_ok (vs : list (Value * name)) (ms : list (Rep * exp typ * name)) (n : Z) (env : locals) : Prop :=
+        Forall2 (fun (v : Value * name) (m : Rep * exp typ * name) => snd v = snd m /\ repr_ok (fst v) (fst m) n env) vs ms.
+
+    Definition elems_ok (vs : list Value) (es : list (Rep * exp typ)) (n : Z) (env : locals) : Prop :=
+        Forall2 (fun v re => repr_ok v re n env) vs es.
+
+    Lemma members_values : forall vs ms n env,
+        members_ok vs ms n env -> existsb (fun m => is_unit (fst (fst m))) ms = false ->
+        exists ds, members_rel (map (fun m => (fst (fst m), snd m)) ms) vs ds /\
+                   Forall2 (fun el d => has n env (Some (typ_to_dtyp [] (fst el))) (snd el) d)
+                       (map (fun m => (typ_of_rep (fst (fst m)), snd (fst m))) ms) ds.
+    Proof.
+        intros * H. induction H as [| [v x] [[r e] x'] vs ms [Hx (d & Hd & He)] _ IH]; intros Hunit.
+        - exists []. split; constructor.
+        - cbn [existsb fst snd] in *. apply orb_false_iff in Hunit as [Hr Hunit].
+          destruct (IH Hunit) as (ds & Hrel & Hhas). subst x'.
+          exists (d :: ds). split; [constructor; assumption |].
+          cbn [map fst snd]. constructor; [| exact Hhas]. cbn [fst snd]. rewrite typ_to_dtyp_rep.
+          apply He. intros ->. discriminate.
+    Qed.
+
+    Lemma emits_struct : forall vs ms n env,
+        members_ok vs ms n env -> emits (emit_struct ms) (Ret (struct_of_values vs)) n env repr_ok.
+    Proof.
+        intros * H. unfold emit_struct.
+        destruct (existsb _ ms) eqn:Hunit; [apply emits_error |].
+        destruct (members_values H Hunit) as (ds & Hrel & Hhas). cbv zeta.
+        destruct ms as [| m ms0]; cbv iota.
+        - inversion Hrel; subst. eapply emits_result; [apply VR_Struct; constructor | apply has_empty_struct].
+        - remember (m :: ms0) as ms eqn:Ems in *.
+          assert (Hds : ds <> []) by (intros ->; subst ms; inversion Hhas).
+          unfold emit_aggregate.
+          eapply emits_inserts with (mk := DVALUE_Struct false) (done := []) (ds := ds) (total := length ms);
+            [apply typ_to_dtyp_rep | | reflexivity | | apply has_poison | exact Hhas |].
+          + intros done d rest Hlen. cbn [dtyp_of_rep]. apply insert_struct.
+            rewrite !length_map. symmetry. exact Hlen.
+          + cbn [length]. rewrite length_map. reflexivity.
+          + intros x n' env' Hn' Ha' Hx. destruct ds as [| d ds]; [contradiction |].
+            cbn [app partial] in Hx. rewrite app_nil_r in Hx.
+            eapply emits_result; [apply VR_Struct; exact Hrel | exact Hx].
+    Qed.
+
+    Lemma elems_values : forall r vs es n env,
+        elems_ok vs es n env -> r <> R_Unit -> Forall (fun el : Rep * exp typ => fst el = r) es ->
+        exists ds, Forall2 (value_rel r) vs ds /\
+                   Forall2 (fun el d => has n env (Some (typ_to_dtyp [] (fst el))) (snd el) d)
+                       (map (fun el : Rep * exp typ => (typ_of_rep r, snd el)) es) ds.
+    Proof.
+        intros * H Hr. induction H as [| v [r' e] vs es (d & Hd & He) _ IH]; intros Hsame.
+        - exists []. split; constructor.
+        - apply Forall_cons_iff in Hsame as [Hr' Hsame']. cbn [fst snd] in *. subst r'.
+          destruct (IH Hsame') as (ds & Hrel & Hhas).
+          exists (d :: ds). split; [constructor; assumption |].
+          cbn [map]. constructor; [| exact Hhas]. cbn [fst snd]. rewrite typ_to_dtyp_rep. apply He, Hr.
+    Qed.
+
+    Lemma emits_array : forall vs es n env,
+        elems_ok vs es n env -> emits (emit_array es) (Ret (array_of_values vs)) n env repr_ok.
+    Proof.
+        intros * H. unfold emit_array.
+        destruct es as [| [r e0] es0]; [apply emits_error |]. cbv beta iota.
+        destruct (is_unit r) eqn:Hunit; [apply emits_error |].
+        destruct (forallb _ _) eqn:Hsame; [| apply emits_error].
+        remember ((r, e0) :: es0) as es eqn:Ees in *.
+        assert (Hr : r <> R_Unit) by (intros ->; discriminate).
+        assert (Hall : Forall (fun el : Rep * exp typ => fst el = r) es).
+        { apply Forall_forall. intros el Hin. rewrite forallb_forall in Hsame. specialize (Hsame el Hin).
+          destruct (Rep_eq_dec (fst el) r); [assumption | discriminate]. }
+        destruct (elems_values H Hr Hall) as (ds & Hrel & Hhas).
+        assert (Hlen : length vs = length es) by (eapply Forall2_length; exact H).
+        cbv zeta. unfold emit_aggregate.
+        eapply emits_inserts with (mk := DVALUE_Array false) (done := []) (ds := ds) (total := length es);
+          [apply typ_to_dtyp_rep | | reflexivity | | apply has_poison | exact Hhas |].
+        + intros done d rest Hl. cbn [dtyp_of_rep]. rewrite <- Hl. apply insert_array.
+        + cbn [length]. rewrite length_map. reflexivity.
+        + intros x n' env' Hn' Ha' Hx. destruct ds as [| d ds]; [subst es; inversion Hhas |].
+          cbn [app partial] in Hx. rewrite app_nil_r in Hx.
+          eapply emits_result; [| exact Hx]. rewrite <- Hlen. apply VR_Array, Hrel.
+    Qed.
+
+    Lemma emits_struct_elim : forall v r e x n env,
+        repr_ok v (r, e) n env ->
+        emits (emit_struct_elim r e x)
+            (match get_member v x with Some v' => Ret v' | None => denote_eval_result EvalIllTyped end)
+            n env repr_ok.
+    Proof.
+        intros * (d & Hv & He). cbn [fst snd] in *.
+        destruct r as [| | | | | rs | r len]; try apply emits_error.
+        cbn [emit_struct_elim].
+        destruct (find_member rs x 0) as [[k r'] |] eqn:Hfind; [| apply emits_error].
+        specialize (He ltac:(discriminate)).
+        inversion Hv; subst.
+        match goal with Hrel : members_rel _ _ _ |- _ =>
+          destruct (find_member_spec Hrel _ _ Hfind) as (i & v' & d' & -> & Hi & Hd' & Hv' & Hfv)
+        end.
+        rewrite get_member_struct, Hfv.
+        eapply emits_op.
+        - eapply has_extractvalue; [apply typ_to_dtyp_rep | exact He |].
+          cbn [dtyp_of_rep]. rewrite Z.add_0_l. apply extract_struct; [rewrite length_map; exact Hi | exact Hd'].
+        - intros y env' Ha Hy. eapply emits_result; [exact Hv' | apply Hy].
+    Qed.
+
+    (* The selects which find an element: afterwards, if the index is from k to k + m, then
+       the result is the element at the index *)
+    Lemma emits_select_elem : forall A B (u : itree AllE B) Q r len arr idx ds (x : @Integers.bit_int 64) m
+          (kont : exp typ -> Emit A) k n env,
+        has n env (Some (dtyp_of_rep (R_Array r len))) arr (DVALUE_Array false ds) ->
+        has n env (Some (DTYPE_I 64 : dtyp)) idx (dvI 64 x) ->
+        0 <= k -> k + Z.of_nat m < 2 ^ 63 -> Z.of_nat (length ds) = k + Z.of_nat m + 1 ->
+        (forall e v n' env', n <= n' -> agree n env env' -> (forall top, has n' env' top e v) ->
+            (k <= Integers.signed x <= k + Z.of_nat m -> nth_error ds (Z.to_nat (Integers.signed x)) = Some v) ->
+            emits (kont e) u n' env' Q) ->
+        emits (bind (emit_select_elem (typ_of_rep (R_Array r len)) (typ_of_rep r) arr idx k m) kont) u n env Q.
+    Proof.
+        intros A B u Q r len arr idx ds x m.
+        induction m as [| m IH]; intros kont k n env Harr Hidx Hk Hmax Hlen Hkont; cbn [emit_select_elem].
+        all: assert (Hdk : exists dk, nth_error ds (Z.to_nat k) = Some dk)
+               by (destruct (nth_error ds (Z.to_nat k)) eqn:E; [eauto | apply nth_error_None in E; lia]).
+        all: destruct Hdk as [dk Hdk].
+        all: assert (Hextract : extract_value (dtyp_of_rep (R_Array r len)) (DVALUE_Array false ds) [k] = raise_ret dk)
+               by (cbn [dtyp_of_rep]; rewrite <- (Z2Nat.id k) by exact Hk; apply extract_array; exact Hdk).
+        - apply emits_assoc. eapply emits_op.
+          + eapply has_extractvalue; [apply typ_to_dtyp_rep | exact Harr | exact Hextract].
+          + intros here env' Ha Hhere. apply emits_ret_bind.
+            apply (Hkont here dk); [lia | exact Ha | exact Hhere |].
+            intros Hr. replace (Integers.signed x) with k by lia. exact Hdk.
+        - apply emits_assoc.
+          step (eapply has_extractvalue; [apply typ_to_dtyp_rep | exact Harr | exact Hextract]) as here Hhere.
+          apply emits_assoc. eapply IH; [exact Harr | exact Hidx | lia | lia | lia |].
+          intros later vl n1 env1 Hn1 Ha1 Hlater Hvl. shift n1 Ha1.
+          apply emits_assoc.
+          step (eapply has_icmp; [apply typ_to_dtyp_I | apply Hidx | apply has_int | apply eval_eq]) as is_here His.
+          rewrite (signed_repr_fits 64 k) in His by (unfold fits; change (Z.pos 64 - 1) with 63; lia).
+          eapply emits_op.
+          + eapply has_select_at; [apply typ_to_dtyp_rep | apply His | apply Hhere | apply Hlater].
+          + intros e env3 Ha3 He.
+            apply (Hkont e (if Integers.signed x =? k then dk else vl)); [lia | agrees | exact He |].
+            intros Hr. destruct (Z.eqb_spec (Integers.signed x) k) as [-> | Hne]; [exact Hdk | apply Hvl; lia].
+    Qed.
+
+    Lemma out_of_bounds_vis : exists k', denote_eval_result EvalOutOfBounds ≈ Vis (inl1 (inl1 OutOfBounds)) k'.
+    Proof. eexists. cbn. unfold ITree.trigger. rewrite Eqit.bind_vis. reflexivity. Qed.
+
+    Lemma emits_array_elim : forall va ra ea vi ri ei n env,
+        repr_ok va (ra, ea) n env -> repr_ok vi (ri, ei) n env ->
+        emits (emit_array_elim ra ea ri ei) (denote_eval_result (eval_array_elim va vi)) n env repr_ok.
+    Proof.
+        intros * (da & Hva & Hea) (di & Hvi & Hei). cbn [fst snd] in *.
+        destruct ra as [| | | | | rs | r len]; try apply emits_error.
+        destruct len as [| m]; destruct ri; try apply emits_error.
+        specialize (Hea ltac:(discriminate)). specialize (Hei ltac:(discriminate)).
+        inversion Hva; subst. inversion Hvi; subst.
+        match goal with H : Forall2 (value_rel r) _ _ |- _ => rename H into Hrel end.
+        match goal with H : length _ = S m |- _ => rename H into Hlen end.
+        rewrite Hlen. cbn [emit_array_elim dtyp_of_rep] in *.
+        destruct (fits_i64 (Z.of_nat (S m))) eqn:Hfits; [| apply emits_error].
+        assert (Hm : 0 < Z.of_nat (S m) < 2 ^ 63).
+        { unfold fits_i64 in Hfits. apply andb_true_iff in Hfits as [_ Hhi]. apply Z.ltb_lt in Hhi. lia. }
+        unfold eval_array_elim. rewrite array_elems_array. cbn [val_term]. cbv zeta. rewrite Hlen.
+        pose proof (index_check_correct x _ Hm) as Hc. cbv zeta in Hc. destruct Hc as [Hsigned Hcheck].
+        op has_icmp eval_slt as neg Hneg.
+        rewrite (signed_repr_fits 64 0) in Hneg by (unfold fits; lia).
+        op has_ibinop eval_add as from_end Hfe.
+        step (eapply has_select_at; [apply typ_to_dtyp_I | apply Hneg | apply Hfe | apply Hei]) as pos Hpos.
+        match type of Hpos with forall top, has ?n' ?env' top _ _ =>
+          assert (Hpx : forall top, has n' env' top pos
+                          (dvI 64 (if Integers.signed x <? 0 then Integers.add x (Integers.repr (Z.of_nat (S m))) else x)))
+            by (intros top; specialize (Hpos top); destruct (Integers.signed x <? 0); exact Hpos)
+        end.
+        clear Hpos.
+        op has_icmp eval_ult as ok Hok.
+        rewrite Hcheck in Hok.
+        check ER_OutOfBounds Hok E.
+        - apply andb_true_iff in E as [Elo Ehi]. apply Z.leb_le in Elo. apply Z.ltb_lt in Ehi.
+          match goal with |- context [nth_error vs ?i] =>
+            destruct (nth_error vs i) as [v |] eqn:Hv; [| apply nth_error_None in Hv; lia]
+          end.
+          destruct (Forall2_nth _ Hrel Hv) as (d & Hd & Hvd).
+          cbn [denote_eval_result].
+          eapply emits_select_elem with (ds := ds); [exact Hea | apply Hpx | lia | lia | |].
+          + transitivity (Z.of_nat (length vs)); [f_equal; symmetry; exact (Forall2_length Hrel) | lia].
+          + intros e v' n' env' Hn' Ha' He' Hnth. rewrite Hsigned in Hnth. specialize (Hnth ltac:(lia)).
+            assert (Ev : Some v' = Some d) by exact (Logic.eq_trans (Logic.eq_sym Hnth) Hd).
+            injection Ev as ->.
+            eapply emits_result; [exact Hvd | apply He'].
+        - apply out_of_bounds_vis.
+    Qed.
+
+    (* The members of a struct and the elements of an array, one after the other *)
+    Lemma emits_members : forall ms,
+        Forall (fun m => forall n env, emits (emit_term ctx (fst m)) (denote_term (fst m)) n env repr_ok) ms ->
+        forall n env, emits (emit_members (emit_term ctx) ms) (denote_members denote_term ms) n env members_ok.
+    Proof.
+        induction 1 as [| [tm x] ms Hm _ IH]; intros n env.
+        - apply emits_ret. constructor.
+        - change (emit_members (emit_term ctx) ((tm, x) :: ms))
+            with (bind (emit_term ctx tm) (fun re : Rep * exp typ =>
+                    let '(r, e) := re in
+                    bind (emit_members (emit_term ctx) ms) (fun rest => ret ((r, e, x) :: rest)))).
+          change (denote_members denote_term ((tm, x) :: ms))
+            with (ITree.bind (denote_term tm) (fun v =>
+                    ITree.bind (denote_members denote_term ms) (fun vs => Ret ((v, x) :: vs)))).
+          eapply emits_bind; [apply Hm |]. intros v [r e] n1 env1 Hn1 Ha1 H1.
+          eapply emits_bind; [apply IH |]. intros vs rest n2 env2 Hn2 Ha2 H2.
+          apply emits_ret. constructor; [| exact H2].
+          split; [reflexivity | eapply repr_ok_mono; [exact Hn2 | exact Ha2 | exact H1]].
+    Qed.
+
+    Lemma emits_elems : forall es,
+        Forall (fun tm => forall n env, emits (emit_term ctx tm) (denote_term tm) n env repr_ok) es ->
+        forall n env, emits (emit_elems (emit_term ctx) es) (denote_elems denote_term es) n env elems_ok.
+    Proof.
+        induction 1 as [| tm es Hm _ IH]; intros n env.
+        - apply emits_ret. constructor.
+        - change (emit_elems (emit_term ctx) (tm :: es))
+            with (bind (emit_term ctx tm) (fun re =>
+                    bind (emit_elems (emit_term ctx) es) (fun rest => ret (re :: rest)))).
+          change (denote_elems denote_term (tm :: es))
+            with (ITree.bind (denote_term tm) (fun v =>
+                    ITree.bind (denote_elems denote_term es) (fun vs => Ret (v :: vs)))).
+          eapply emits_bind; [apply Hm |]. intros v re n1 env1 Hn1 Ha1 H1.
+          eapply emits_bind; [apply IH |]. intros vs rest n2 env2 Hn2 Ha2 H2.
+          apply emits_ret. constructor; [| exact H2].
+          eapply repr_ok_mono; [exact Hn2 | exact Ha2 | exact H1].
+    Qed.
+
     (** *** Terms *)
 
     Theorem emits_term : forall t n env, emits (emit_term ctx t) (denote_term t) n env repr_ok.
     Proof.
-        induction t; intros n0 env; cbn [emit_term denote_term].
+        induction t as [| b | f | b | b | op t1 IHt1 t2 IHt2 | z | ty t IHt | ms IHms | es IHes | t IHt x | t IHt idx IHidx]
+          using SyntacticTypingFacts.Term_ind'; intros n0 env; cbn [emit_term denote_term].
         - apply emits_ret. exists (DVALUE_Base DVALUE_None). split; [apply VR_Unit | intros H; contradiction H; reflexivity].
         - eapply emits_result; [apply value_rel_bool | apply has_bool].
         - eapply emits_result; [apply VR_F64; left; reflexivity | apply has_f64].
@@ -479,10 +858,17 @@ Section Terms.
           eapply emits_bind; [eapply emits_tlm; [exact tlm_host | exact Hz | exact Hctx | exact Hfunc] |].
           intros v x n1 env1 _ _ (d & Hd & Hx). eapply emits_result; [exact Hd | apply Hx].
         - eapply emits_bind; [apply IHt |]. intros v [r e] n1 env1 _ _ H. apply emits_cast, H.
-        (* structs and arrays: the emitter rejects them *)
-        - apply emits_error.
-        - apply emits_error.
-        - apply emits_error.
-        - apply emits_error.
+        - (* struct *)
+          eapply emits_bind; [apply emits_members; exact IHms |]. intros vs ms' n1 env1 _ _ H.
+          apply emits_struct, H.
+        - (* array *)
+          eapply emits_bind; [apply emits_elems; exact IHes |]. intros vs es' n1 env1 _ _ H.
+          apply emits_array, H.
+        - (* member of a struct *)
+          eapply emits_bind; [apply IHt |]. intros v [r e] n1 env1 _ _ H. apply emits_struct_elim, H.
+        - (* element of an array *)
+          eapply emits_bind; [apply IHt |]. intros va [ra ea] n1 env1 Hn1 Ha1 H1.
+          eapply emits_bind; [apply IHidx |]. intros vi [ri ei] n2 env2 Hn2 Ha2 H2.
+          apply emits_array_elim; [eapply repr_ok_mono; [exact Hn2 | exact Ha2 | exact H1] | exact H2].
     Qed.
 End Terms.

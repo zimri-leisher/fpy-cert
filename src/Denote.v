@@ -13,6 +13,7 @@ Variant PanicE : Type -> Type :=
     | Overflow : PanicE void
     | Inexact : PanicE void
     | TlmNotFound : Z -> PanicE void
+    | OutOfBounds : PanicE void
     .
 
 Variant HostE : Type -> Type :=
@@ -36,6 +37,7 @@ Variant EvalResult :=
     | EvalOverflow
     | EvalIllTyped
     | EvalInexact
+    | EvalOutOfBounds
     .
 
 Definition eval_bin_op (op : BinOp) (v1 v2 : Value) : EvalResult :=
@@ -60,6 +62,7 @@ Definition denote_eval_result (eval_result : EvalResult) : UnhandledTree :=
     | EvalOverflow => x <- trigger Overflow ;; match x : void with end
     | EvalIllTyped => x <- trigger (TypeError "ill typed") ;; match x : void with end
     | EvalInexact => x <- trigger Inexact ;; match x : void with end
+    | EvalOutOfBounds => x <- trigger OutOfBounds ;; match x : void with end
     end.
 
 Definition denote_bin_op (op : BinOp) (v1 v2 : Value) : UnhandledTree :=
@@ -190,6 +193,42 @@ Proof.
     - exact IH.
 Defined.
 
+(* A little proof that if an array with elements es is a value, all the elements are values *)
+Lemma array_value_elems_are_values : forall es, is_value (t_array es) -> Forall is_value es.
+Proof. intros es H. inversion H. assumption. Qed.
+
+(* Turn terms which are all values into Values *)
+Fixpoint values_of_terms (es : list Term) : Forall is_value es -> list Value :=
+    match es with
+    | nil => fun _ => nil
+    | tm :: es' => fun H =>
+        mk_value (Forall_inv H) :: values_of_terms es' (Forall_inv_tail H)
+    end.
+
+(* The elements of an array value. None if v is not an array *)
+Definition array_elems (v : Value) : option (list Value) :=
+    match val_term v as t return is_value t -> option (list Value) with
+    | t_array es => fun H => Some (values_of_terms es (array_value_elems_are_values es H))
+    | _ => fun _ => None
+    end (val_is_value v).
+
+Definition eval_array_elim (arr idx : Value) : EvalResult :=
+    match array_elems arr, val_term idx with
+    | Some elems, t_i64 i =>
+        let len := Z.of_nat (length elems) in
+        (* an index below zero counts from the end *)
+        let i_pos := if (signed i <? 0)%Z then signed i + len else signed i in
+        (* checked before Z.to_nat, because a nat is unary and a huge index would never
+           finish converting *)
+        if ((0 <=? i_pos) && (i_pos <? len))%Z%bool then
+            match nth_error elems (Z.to_nat i_pos) with
+            | Some v => EvalOk v
+            | None => EvalOutOfBounds
+            end
+        else EvalOutOfBounds
+    | _, _ => EvalIllTyped
+    end.
+
 (* Evaluate struct members in order. denote is a parameter outside of the fix so
    that the termination checker accepts passing denote_term to it *)
 Definition denote_members (denote : Term -> UnhandledTree)
@@ -244,8 +283,9 @@ Fixpoint denote_term (o : Term) : UnhandledTree :=
         | None => denote_eval_result EvalIllTyped
         end
     | t_array_elim a i =>
+        arr <- denote_term a ;;
         idx <- denote_term i ;;
-        
+        denote_eval_result (eval_array_elim arr idx)
     end.
 
 

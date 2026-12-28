@@ -39,8 +39,10 @@ Lemma converted_definitions : forall r c e,
     m_definitions (converted r c e) = [D_check; D_main r (cv_code c) (cv_exp e)].
 Proof.
     intros. unfold converted, cv_code, cv_exp, D_main, main_entry, main_term, D_check, check_entry, check_pass, check_fail, D_func, D_block, D_call.
-    destruct r; cbv -[typ_to_dtyp Z.to_num_int];
-      rewrite ?typ_to_dtyp_fn, ?typ_to_dtyp_void, ?typ_to_dtyp_I, ?typ_to_dtyp_double; reflexivity.
+    (* the type of a struct or of an array is converted by [typ_to_dtyp_rep] *)
+    destruct r; cbv -[typ_to_dtyp Z.to_num_int typ_of_rep dtyp_of_rep];
+      rewrite ?typ_to_dtyp_fn, ?typ_to_dtyp_rep; cbv -[typ_to_dtyp Z.to_num_int];
+      rewrite ?typ_to_dtyp_void, ?typ_to_dtyp_I, ?typ_to_dtyp_double; reflexivity.
 Qed.
 
 Transparent typ_to_dtyp Z.to_num_int.

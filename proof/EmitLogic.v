@@ -46,10 +46,46 @@ Proof. intros. rewrite typ_to_dtyp_equation, typ_to_dtyp_base_option_equation. r
 Lemma typ_to_dtyp_double : forall env, typ_to_dtyp env (TYPE_FP FP_double) = DTYPE_FP FP_double.
 Proof. intros. rewrite typ_to_dtyp_equation, typ_to_dtyp_base_option_equation. reflexivity. Qed.
 
+Lemma map_In_map : forall A B (f : A -> B) l, map_In l (fun x _ => f x) = map f l.
+Proof. induction l as [| a l IH]; [reflexivity |]. cbn. f_equal. exact IH. Qed.
+
+Lemma typ_to_dtyp_struct : forall env ts,
+    typ_to_dtyp env (TYPE_Struct ts) = DTYPE_Struct false (map (typ_to_dtyp env) ts).
+Proof.
+    intros. rewrite typ_to_dtyp_equation, typ_to_dtyp_base_option_equation. cbv zeta.
+    rewrite map_In_map. reflexivity.
+Qed.
+
+Lemma typ_to_dtyp_array : forall env n t,
+    typ_to_dtyp env (TYPE_Array n t) = DTYPE_Array false n (typ_to_dtyp env t).
+Proof. intros. rewrite typ_to_dtyp_equation, typ_to_dtyp_base_option_equation. reflexivity. Qed.
+
+(* Struct members sit inside a list, so the induction principle Rocq generates for [Rep]
+   has no hypothesis for them. This one does. *)
+Lemma Rep_ind' (P : Rep -> Prop) :
+    P R_Unit -> P R_Bool -> P R_I64 -> P R_U64 -> P R_F64 ->
+    (forall ms, Forall (fun m => P (fst m)) ms -> P (R_Struct ms)) ->
+    (forall r len, P r -> P (R_Array r len)) ->
+    forall r, P r.
+Proof.
+    intros Hunit Hbool Hi64 Hu64 Hf64 Hstruct Harray.
+    fix IH 1. destruct r as [| | | | | ms | r len].
+    - exact Hunit.
+    - exact Hbool.
+    - exact Hi64.
+    - exact Hu64.
+    - exact Hf64.
+    - apply Hstruct. induction ms as [| [r x] ms IHms]; constructor; [apply IH | exact IHms].
+    - apply Harray, IH.
+Qed.
+
 Lemma typ_to_dtyp_rep : forall env r, typ_to_dtyp env (typ_of_rep r) = dtyp_of_rep r.
 Proof.
-    intros env []; cbn [typ_of_rep dtyp_of_rep];
-      first [apply typ_to_dtyp_void | apply typ_to_dtyp_I | apply typ_to_dtyp_double].
+    intros env r. induction r as [| | | | | ms IH | r len IH] using Rep_ind'; cbn [typ_of_rep dtyp_of_rep];
+      try first [apply typ_to_dtyp_void | apply typ_to_dtyp_I | apply typ_to_dtyp_double].
+    - rewrite typ_to_dtyp_struct, map_map. f_equal.
+      induction IH as [| m ms Hm _ IHms]; [reflexivity |]. cbn [map]. rewrite Hm, IHms. reflexivity.
+    - rewrite typ_to_dtyp_array, IH. reflexivity.
 Qed.
 
 Lemma cv_code_app : forall c1 c2, cv_code (c1 ++ c2) = cv_code c1 ++ cv_code c2.
@@ -136,6 +172,31 @@ Section Exps.
         rewrite translate_bind. eapply runX_bind_step; [exact H1 |].
         destruct vc; cbn; rewrite translate_ret; apply runX_ret.
     Qed.
+
+    Lemma ev_poison : forall top s, evals top EXP_Poison s (DVALUE_Base DVALUE_Poison).
+    Proof. intros. unfold evals, denote_exp'. cbn. unfold withCall. rewrite translate_ret. apply runX_ret. Qed.
+
+    Lemma ev_empty_struct : forall top s, evals top (EXP_Struct []) s (DVALUE_Struct false []).
+    Proof.
+        intros. unfold evals, denote_exp'. cbn. unfold withCall.
+        rewrite Eqit.bind_ret_l, translate_ret. apply runX_ret.
+    Qed.
+
+    Lemma ev_extractvalue : forall top dt a idxs s va v,
+        evals (Some dt) a s va ->
+        extract_value dt va (map denote_int_syntax idxs) = raise_ret v ->
+        evals top (OP_ExtractValue (dt, a) idxs) s v.
+    Proof.
+        intros. unfold evals, denote_exp' in *. cbn. unfold withCall in *.
+        rewrite translate_bind. eapply runX_bind_step; [exact H |].
+        rewrite H0. cbn. rewrite translate_ret. apply runX_ret.
+    Qed.
+
+    Lemma ev_insertvalue : forall top dt a dte e idxs s va ve v,
+        evals (Some dt) a s va -> evals (Some dte) e s ve ->
+        insert_value dt va ve (map denote_int_syntax idxs) = raise_ret v ->
+        evals top (OP_InsertValue (dt, a) (dte, e) idxs) s v.
+    Proof. ev_binary H H0 H1. Qed.
 End Exps.
 
 (** * Calls *)

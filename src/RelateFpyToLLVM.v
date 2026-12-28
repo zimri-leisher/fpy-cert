@@ -17,12 +17,14 @@ Local Open Scope string_scope.
 
 (* Values *)
 
-Definition dtyp_of_rep (r : Rep) : dtyp :=
+Fixpoint dtyp_of_rep (r : Rep) : dtyp :=
     match r with
     | R_Unit => DTYPE_Void
     | R_Bool => DTYPE_I 1
     | R_I64 | R_U64 => DTYPE_I 64
     | R_F64 => DTYPE_FP FP_double
+    | R_Struct ms => DTYPE_Struct false (map (fun m => dtyp_of_rep (fst m)) ms)
+    | R_Array r' len => DTYPE_Array false (N.of_nat len) (dtyp_of_rep r')
     end.
 
 (* Fpy and Vellvm disagree on which NaN an addition returns, and neither language can
@@ -31,7 +33,7 @@ Definition same_f64 (f f' : float) : Prop :=
     f = f' \/ (is_nan _ _ f = true /\ is_nan _ _ f' = true).
 
 (* `value_rel r v d`: d is the LLVM value which represents v *)
-Variant value_rel : Rep -> Value -> dvalue -> Prop :=
+Inductive value_rel : Rep -> Value -> dvalue -> Prop :=
     | VR_Unit :
         value_rel R_Unit v_unit (DVALUE_Base DVALUE_None)
     | VR_Bool :
@@ -42,6 +44,25 @@ Variant value_rel : Rep -> Value -> dvalue -> Prop :=
         forall x, value_rel R_U64 (v_u64 x) (DVALUE_Base (DVALUE_I 64 x))
     | VR_F64 :
         forall f f', same_f64 f f' -> value_rel R_F64 (v_f64 f) (DVALUE_Base (DVALUE_Double f'))
+    | VR_Struct :
+        forall rs vs ds,
+        members_rel rs vs ds ->
+        value_rel (R_Struct rs) (struct_of_values vs) (DVALUE_Struct false ds)
+    | VR_Array :
+        forall r vs ds,
+        Forall2 (value_rel r) vs ds ->
+        value_rel (R_Array r (length vs)) (array_of_values vs) (DVALUE_Array false ds)
+
+(* `members_rel rs vs ds`: the members vs of a struct have the names and representations
+rs, in the same order, and ds are the LLVM values which represent them *)
+with members_rel : list (Rep * name) -> list (Value * name) -> list dvalue -> Prop :=
+    | MR_Nil :
+        members_rel [] [] []
+    | MR_Cons :
+        forall r v d x rs vs ds,
+        value_rel r v d ->
+        members_rel rs vs ds ->
+        members_rel ((r, x) :: rs) ((v, x) :: vs) (d :: ds)
     .
 
 
@@ -81,6 +102,10 @@ Variant event_rel (ctx : tlm_ctx) (p : LLVMProgram) : prerel AllE MCFGEbot :=
         forall f,
         func_addr p "panic" f ->
         event_rel ctx p void dvalue (inl1 (inl1 Inexact)) (inl1 (ExternalCall DTYPE_Void f [dv_i 32 inexact_code]))
+    | ER_OutOfBounds :
+        forall f,
+        func_addr p "panic" f ->
+        event_rel ctx p void dvalue (inl1 (inl1 OutOfBounds)) (inl1 (ExternalCall DTYPE_Void f [dv_i 32 out_of_bounds_code]))
     | ER_GetTlm :
         forall f chan ty name r,
         ctx (Integers.signed chan) = Some ty ->
