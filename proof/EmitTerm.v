@@ -150,24 +150,25 @@ Qed.
 
 Section Terms.
     Variable ctx : tlm_ctx.
-    Variable prog : LLVMProgram.
     Variable fundefs : IntMap function_denotation.
-    Variables (mem : memory) (fs : Framestack) (heap : Heap) (stk : stack) (globals : global_env).
+    Variables (fs : Framestack) (heap : Heap) (stk : stack) (globals : global_env).
     Variable varargs : option ptr.
     Variable check_addr : dvalue.
     Hypothesis check_global : Maps.lookup (Name "check") globals = Some check_addr.
     Hypothesis check_defined : lookup_defn check_addr fundefs = Some (denote_function D_check).
-    Variable panic_addr : dvalue.
-    Hypothesis panic_host : is_host_func prog fundefs globals "panic" panic_addr.
-    Hypothesis tlm_host : forall ty name r, tlm_func ty = Some (name, r) -> exists f, is_host_func prog fundefs globals name f.
+    Variables (panic_addr tlm_addr : dvalue).
+    Hypothesis panic_host : is_host_func fundefs globals "panic" host_panic panic_addr.
+    Hypothesis tlm_host : is_host_func fundefs globals "tlm" host_tlm tlm_addr.
+    (* the buffers which @tlm writes to *)
+    Variables (time_addr : Z) (time_id : N) (value_addr : Z) (value_id : N) (cap : Z).
 
-    Notation emits := (emits ctx prog fundefs mem fs heap stk globals varargs).
-    Notation has := (has fundefs mem fs heap stk globals).
+    Notation emits := (emits ctx fundefs fs heap stk globals varargs time_addr time_id value_addr value_id cap).
+    Notation has := (has fundefs stk globals).
     Notation locals := (rmap dvalue).
 
     Lemma emits_ext : forall A B (m m' : Emit A) (t : itree AllE B) n env Q,
         (forall n, m n = m' n) -> emits m' t n env Q -> emits m t n env Q.
-    Proof. intros * E H a c n' p Hm. rewrite E in Hm. exact (H a c n' p Hm). Qed.
+    Proof. intros * E H a c n' mem p Hm. rewrite E in Hm. exact (H a c n' mem p Hm). Qed.
 
     Lemma emits_assoc : forall A1 A2 A B (m : Emit A1) (f : A1 -> Emit A2) (g : A2 -> Emit A) (t : itree AllE B) n env Q,
         emits (bind m (fun a => bind (f a) g)) t n env Q -> emits (bind (bind m f) g) t n env Q.
@@ -346,7 +347,7 @@ Section Terms.
     Ltac check event H E :=
         eapply emits_check;
         [ exact check_global | exact check_defined | exact panic_host | apply H
-        | intros ? ?; apply event; assumption
+        | apply event
         | intros E; try rewrite E
         | intros E; try rewrite E ].
 
@@ -796,6 +797,105 @@ Section Terms.
         - apply out_of_bounds_vis.
     Qed.
 
+    (** *** Telemetry values *)
+
+    (* The temporaries xs have the bytes which a telemetry read loaded *)
+    Definition has_bytes (n : Z) (env : locals) (xs : list (exp typ)) (bytes : list (@Integers.bit_int 8)) : Prop :=
+        Forall2 (fun x b => forall top, has n env top x (dv_byte b)) xs bytes.
+
+    Lemma has_bytes_mono : forall n n' env env' xs bytes,
+        n <= n' -> agree n env env' -> has_bytes n env xs bytes -> has_bytes n' env' xs bytes.
+    Proof.
+        intros * Hn Ha H. induction H as [| x b xs bytes Hx _ IH]; constructor; [| exact IH].
+        intros top. eapply has_mono; [exact Hn | exact Ha | apply Hx].
+    Qed.
+
+    (* What is known about the bytes still holds after one more instruction *)
+    Ltac shift_bytes :=
+        match goal with
+        | Ha : agree ?n ?env ?env', H : has_bytes ?n ?env ?xs ?bytes |- emits _ _ ?n' ?env' _ =>
+            let H' := fresh in
+            assert (H' : has_bytes n' env' xs bytes) by (eapply has_bytes_mono; [| exact Ha | exact H]; lia);
+            clear H; rename H' into H
+        end.
+
+    (* The number whose bytes, highest first, are the temporaries xs *)
+    Lemma emits_big_endian : forall xs bytes acc a n env,
+        has_bytes n env xs bytes ->
+        has n env (Some (DTYPE_I 64 : dtyp)) acc (dvI 64 (Integers.repr a)) ->
+        emits (emit_big_endian acc xs) (Ret tt : itree AllE unit) n env
+            (fun _ x n' env' =>
+                has n' env' (Some (DTYPE_I 64 : dtyp)) x
+                    (dvI 64 (Integers.repr (fold_left (fun z b => z * 256 + Integers.unsigned b) bytes a)))).
+    Proof.
+        induction xs as [| x xs IH]; intros bytes acc a n env Hxs Hacc;
+          inversion Hxs as [| x' b xs' bytes' Hx Hrest]; subst; cbn [emit_big_endian fold_left].
+        - apply emits_ret. exact Hacc.
+        - change (has_bytes n env xs bytes') in Hrest.
+          conv eval_zext8 as low Hlow. shift_bytes.
+          op has_ibinop eval_mul64 as high Hhigh. shift_bytes.
+          op has_ibinop eval_add as acc' Hacc'. shift_bytes.
+          rewrite big_endian_step in Hacc'.
+          apply IH; [exact Hrest | apply Hacc'].
+    Qed.
+
+    Lemma has_bits_to_f64 : forall n env top a x,
+        has n env (Some (DTYPE_I 64 : dtyp)) a (dvI 64 x) ->
+        has n env top (OP_Conversion CONV_Bitcast i64 a double) (dvD (Float.of_bits x)).
+    Proof.
+        intros * Ha p env' H. destruct (bitcast_i64_double x) as (bytes & Hb & Hv).
+        change (cv_exp (OP_Conversion CONV_Bitcast i64 a double))
+          with (OP_Conversion CONV_Bitcast (typ_to_dtyp [] i64) (cv_exp a) (typ_to_dtyp [] double) : exp dtyp).
+        unfold i64, double. rewrite typ_to_dtyp_I, typ_to_dtyp_double.
+        eapply ev_bitcast; [apply Ha, H | reflexivity | reflexivity | exact Hb | exact Hv].
+    Qed.
+
+    (* The tree `Ret v`, as a tree which returns nothing and then returns v *)
+    Ltac split_ret :=
+        match goal with |- emits _ (Ret ?v) _ _ _ =>
+          apply emits_eutt with (t' := ITree.bind (Ret tt : itree AllE unit) (fun _ => Ret v));
+            [rewrite Eqit.bind_ret_l; reflexivity |]
+        end.
+
+    (* The value whose serialization the temporaries xs have *)
+    Lemma emits_deserialize : forall ty v bytes xs n env,
+        serializes ty v bytes ->
+        has_bytes n env xs bytes ->
+        emits (emit_deserialize ty xs) (Ret v : itree AllE Value) n env repr_ok.
+    Proof.
+        intros * Hser Hxs. destruct Hser as [b | x | x | f].
+        - (* a bool is the byte 0xFF or 0x00, so the check of the byte passes *)
+          inversion Hxs as [| x b' xs' bytes' Hx Hnil]; subst. inversion Hnil; subst. cbn [emit_deserialize].
+          op has_icmp eval_eq as is_true Htrue. rewrite bool_byte_true in Htrue.
+          op has_icmp eval_eq as is_false Hfalse. rewrite bool_byte_false in Hfalse.
+          op has_ibinop eval_or as ok Hok. rewrite orb_negb_r in Hok.
+          eapply emits_check_true; [exact check_global | exact check_defined | apply Hok |].
+          eapply emits_result; [apply value_rel_bool | apply Htrue].
+        - pose proof (Integers.unsigned_range x) as Hr.
+          replace (@Integers.modulus 64) with two64 in Hr by (vm_compute; reflexivity).
+          cbn [emit_deserialize].
+          split_ret.
+          eapply emits_bind; [apply emits_big_endian with (a := 0); [exact Hxs | apply has_int] |].
+          intros u e n1 env1 _ _ He. cbv beta in He. rewrite (big_endian_value Hr), Integers.repr_unsigned in He.
+          eapply emits_result; [apply VR_I64 | exact He].
+        - pose proof (Integers.unsigned_range x) as Hr.
+          replace (@Integers.modulus 64) with two64 in Hr by (vm_compute; reflexivity).
+          cbn [emit_deserialize].
+          split_ret.
+          eapply emits_bind; [apply emits_big_endian with (a := 0); [exact Hxs | apply has_int] |].
+          intros u e n1 env1 _ _ He. cbv beta in He. rewrite (big_endian_value Hr), Integers.repr_unsigned in He.
+          eapply emits_result; [apply VR_U64 | exact He].
+        - (* the bits of the double, which the bitcast reads as a double *)
+          pose proof (Integers.unsigned_range (Float.to_bits f)) as Hr.
+          replace (@Integers.modulus 64) with two64 in Hr by (vm_compute; reflexivity).
+          cbn [emit_deserialize].
+          split_ret.
+          eapply emits_bind; [apply emits_big_endian with (a := 0); [exact Hxs | apply has_int] |].
+          intros u e n1 env1 _ _ He. cbv beta in He. rewrite (big_endian_value Hr), Integers.repr_unsigned in He.
+          step (apply has_bits_to_f64; exact He) as fv Hf. rewrite Float.of_to_bits in Hf.
+          eapply emits_result; [apply VR_F64; left; reflexivity | apply Hf].
+    Qed.
+
     (* The members of a struct and the elements of an array, one after the other *)
     Lemma emits_members : forall ms,
         Forall (fun m => forall n env, emits (emit_term ctx (fst m)) (denote_term (fst m)) n env repr_ok) ms ->
@@ -836,38 +936,56 @@ Section Terms.
 
     (** *** Terms *)
 
-    Theorem emits_term : forall t n env, emits (emit_term ctx t) (denote_term t) n env repr_ok.
+    (* A property of the elements whose sizes are within a bound on the largest size *)
+    Lemma Forall_max : forall A (f : A -> Z) (P : A -> Prop) (l : list A) bound,
+        fold_right (fun a size => Z.max (f a) size) 0 l <= bound ->
+        Forall (fun a => f a <= bound -> P a) l -> Forall P l.
+    Proof.
+        intros * Hb H. induction H as [| a l Ha _ IH]; constructor; cbn [fold_right] in Hb.
+        - apply Ha. lia.
+        - apply IH. lia.
+    Qed.
+
+    (** The buffer for values has to be as big as the largest value which the term reads *)
+    Theorem emits_term : forall t, max_tlm_size ctx t <= cap ->
+        forall n env, emits (emit_term ctx t) (denote_term t) n env repr_ok.
     Proof.
         induction t as [| b | f | b | b | op t1 IHt1 t2 IHt2 | z | ty t IHt | ms IHms | es IHes | t IHt x | t IHt idx IHidx]
-          using SyntacticTypingFacts.Term_ind'; intros n0 env; cbn [emit_term denote_term].
+          using SyntacticTypingFacts.Term_ind'; intros Hcap n0 env; cbn [emit_term denote_term]; cbn [max_tlm_size] in Hcap.
         - apply emits_ret. exists (DVALUE_Base DVALUE_None). split; [apply VR_Unit | intros H; contradiction H; reflexivity].
         - eapply emits_result; [apply value_rel_bool | apply has_bool].
         - eapply emits_result; [apply VR_F64; left; reflexivity | apply has_f64].
         - eapply emits_result; [apply VR_I64 |]. rewrite <- (Integers.repr_signed b) at 2. apply has_int.
         - eapply emits_result; [apply VR_U64 |]. rewrite <- (Integers.repr_unsigned b) at 2. apply has_int.
-        - eapply emits_bind; [apply IHt1 |]. intros v1 [r1 e1] n1 env1 Hn1 Ha1 H1.
+        - specialize (IHt1 ltac:(lia)). specialize (IHt2 ltac:(lia)).
+          eapply emits_bind; [apply IHt1 |]. intros v1 [r1 e1] n1 env1 Hn1 Ha1 H1.
           eapply emits_bind; [apply IHt2 |]. intros v2 [r2 e2] n2 env2 Hn2 Ha2 H2.
           apply emits_bin_op; [eapply repr_ok_mono; [exact Hn2 | exact Ha2 | exact H1] | exact H2].
-        - destruct (fits_i64 z) eqn:Hw; [| apply emits_error].
+        - (* a telemetry read: the bytes of the value, and then the value *)
+          destruct (fits_i64 z) eqn:Hw; [| apply emits_error].
           destruct (ctx z) as [ty |] eqn:Hctx; [| apply emits_error].
-          destruct (tlm_func ty) as [[func r] |] eqn:Hfunc; [| apply emits_error].
+          destruct (tlm_size ty) as [size |] eqn:Hsize; [| apply emits_error].
           assert (Hz : Integers.signed (@Integers.repr 64 z) = z).
           { apply andb_true_iff in Hw as [Hlo Hhi]. apply Z.leb_le in Hlo. apply Z.ltb_lt in Hhi.
             apply signed_repr_fits. unfold fits. change (Z.pos 64 - 1) with 63. lia. }
           apply emits_eutt with (t' := ITree.bind (ITree.trigger (inr1 (GetTlm z))) (fun v : Value => Ret v));
             [rewrite Eqit.bind_ret_r; reflexivity |].
-          eapply emits_bind; [eapply emits_tlm; [exact tlm_host | exact Hz | exact Hctx | exact Hfunc] |].
-          intros v x n1 env1 _ _ (d & Hd & Hx). eapply emits_result; [exact Hd | apply Hx].
-        - eapply emits_bind; [apply IHt |]. intros v [r e] n1 env1 _ _ H. apply emits_cast, H.
+          eapply emits_bind;
+            [eapply emits_tlm_read; [exact check_global | exact check_defined | exact tlm_host | exact Hz | exact Hctx | exact Hsize | exact Hcap] |].
+          intros v xs n1 env1 _ _ (bytes & Hser & Hxs). eapply emits_deserialize; [exact Hser | exact Hxs].
+        - specialize (IHt ltac:(lia)).
+          eapply emits_bind; [apply IHt |]. intros v [r e] n1 env1 _ _ H. apply emits_cast, H.
         - (* struct *)
-          eapply emits_bind; [apply emits_members; exact IHms |]. intros vs ms' n1 env1 _ _ H.
-          apply emits_struct, H.
+          eapply emits_bind; [apply emits_members; exact (Forall_max (fun m : Term * name => max_tlm_size ctx (fst m)) _ Hcap IHms) |].
+          intros vs ms' n1 env1 _ _ H. apply emits_struct, H.
         - (* array *)
-          eapply emits_bind; [apply emits_elems; exact IHes |]. intros vs es' n1 env1 _ _ H.
-          apply emits_array, H.
+          eapply emits_bind; [apply emits_elems; exact (Forall_max (max_tlm_size ctx) _ Hcap IHes) |].
+          intros vs es' n1 env1 _ _ H. apply emits_array, H.
         - (* member of a struct *)
+          specialize (IHt ltac:(lia)).
           eapply emits_bind; [apply IHt |]. intros v [r e] n1 env1 _ _ H. apply emits_struct_elim, H.
         - (* element of an array *)
+          specialize (IHt ltac:(lia)). specialize (IHidx ltac:(lia)).
           eapply emits_bind; [apply IHt |]. intros va [ra ea] n1 env1 Hn1 Ha1 H1.
           eapply emits_bind; [apply IHidx |]. intros vi [ri ei] n2 env2 Hn2 Ha2 H2.
           apply emits_array_elim; [eapply repr_ok_mono; [exact Hn2 | exact Ha2 | exact H1] | exact H2].

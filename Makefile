@@ -7,14 +7,21 @@ VELLVM_SRC := vellvm/src
 VELLVM_TARGETS := rocq/Syntax.vo \
                   rocq/Semantics.vo \
                   rocq/Semantics/Implementations/ParamsV.vo \
-                  rocq/Semantics/Implementations/IPtrInfinite.vo
+                  rocq/Semantics/Implementations/IPtrInfinite.vo \
+                  rocq/Theory/Equational.vo
+
+# vellvm is a submodule at an upstream commit. This patch adds to it the event for a call
+# to a function of the host (HostCall).
+VELLVM_PATCH := patches/vellvm-host-call.patch
 
 .PHONY: all vellvm fpyc clean
 
 all: vellvm Makefile.rocq src/FpyGrammar.v
 	$(MAKE) --no-print-directory -f Makefile.rocq
 
+# Applies the patch unless it is already applied
 vellvm:
+	git -C vellvm apply --reverse --check ../$(VELLVM_PATCH) 2>/dev/null || git -C vellvm apply ../$(VELLVM_PATCH)
 	$(MAKE) --no-print-directory -C $(VELLVM_SRC) RocqMakefile
 	$(MAKE) --no-print-directory -C $(VELLVM_SRC) -f RocqMakefile $(VELLVM_TARGETS)
 
@@ -30,6 +37,15 @@ fpyc: vellvm Makefile.rocq src/FpyGrammar.v
 	$(MAKE) --no-print-directory -f Makefile.rocq extraction/Extract.vo
 	dune build --root extraction ./fpyc.exe
 	cp -f extraction/_build/default/fpyc.exe fpyc
+
+# A sequence for WasmSequencer: X.wasm from X.ll, which ./fpyc writes. The module imports
+# fprime_v1.panic and fprime_v1.tlm and exports main; nothing else is linked in. Needs llc and
+# a wasm-ld which has --page-size, such as WASM_LD="python -m ziglang wasm-ld".
+WASM_LD ?= wasm-ld
+
+%.wasm: %.ll
+	llc -mtriple=wasm32-unknown-unknown -mcpu=mvp -filetype=obj $< -o $*.o
+	$(WASM_LD) --no-entry --export=main --page-size=1 -zstack-size=4096 --stack-first $*.o -o $@
 
 # Cleans this project only; vellvm's build is left alone.
 clean:

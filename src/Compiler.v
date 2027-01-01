@@ -64,9 +64,18 @@ Fixpoint show_rep (r : Rep) : string :=
     | R_Array r' len => "[" ++ show_rep r' ++ " x " ++ show_N (N.of_nat len) ++ "]"
     end.
 
-(* The module as LLVM text, with a comment that says how to read what @main returns *)
+(* Vellvm's printer leaves out the attributes of a declaration, which say where wasm finds
+the host's functions *)
+Definition show_entity (e : toplevel_entity typ (block typ * list (block typ))) : string :=
+    match e with
+    | TLE_Declaration d => show_tle e ++ " " ++ String.concat " " (map show_fn_attr (dc_attrs d))
+    | _ => show_tle e
+    end.
+
+(* The module as LLVM text, with a comment that says how to read what @fpy_main returns *)
 Definition show_program (p : LLVMProgram) : string :=
-    "; @main returns: " ++ show_rep (ret_rep p) ++ String newline (showProg (module p)).
+    "; @fpy_main returns: " ++ show_rep (ret_rep p) ++ String newline
+        (String.concat (String newline (String newline "")) (map show_entity (module p))).
 
 
 (* Compiler *)

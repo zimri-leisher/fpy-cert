@@ -339,3 +339,65 @@ Proof.
     - replace (0 <=? i_pos) with false by (symmetry; apply Z.leb_gt; lia). apply Z.ltb_ge. lia.
     - replace (0 <=? i_pos) with true by (symmetry; apply Z.leb_le; lia). reflexivity.
 Qed.
+
+(** ** Reading a value from its bytes *)
+
+Lemma eval_zext8 : forall x : @Integers.bit_int 8,
+    convert_pure (Zext false) (DTYPE_I 8) (dvI 8 x) (DTYPE_I 64) = raise_ret (dvI 64 (Integers.repr (Integers.unsigned x))).
+Proof. reflexivity. Qed.
+
+Lemma eval_mul64 : forall x y : @Integers.bit_int 64,
+    eval_iop (LLVMAst.Mul false false) (dvI 64 x) (dvI 64 y) = raise_ret (dvI 64 (Integers.mul x y)).
+Proof. intros. reflexivity. Qed.
+
+Lemma eval_or_w : forall w (x y : @Integers.bit_int w),
+    eval_iop (Or false) (dvI w x) (dvI w y) = raise_ret (dvI w (Integers.or x y)).
+Proof. intros. cbn. unfold eval_iop_integer_base. same_width w. reflexivity. Qed.
+
+Lemma eval_or : forall a b, eval_iop (Or false) (dvB a) (dvB b) = raise_ret (dvB (a || b)).
+Proof.
+    intros a b. unfold dvB at 1 2.
+    destruct a, b; cbv iota; rewrite eval_or_w; unfold dvB; cbv [orb];
+      repeat f_equal; apply int_eq; vm_compute; reflexivity.
+Qed.
+
+(* One more byte of a number whose bytes come highest first *)
+Lemma big_endian_step : forall a u : Z,
+    Integers.add (Integers.mul (@Integers.repr 64 a) (Integers.repr 256)) (Integers.repr u) = Integers.repr (a * 256 + u).
+Proof.
+    intros. unfold Integers.add, Integers.mul. apply Integers.eqm_samerepr.
+    apply Integers.eqm_add; [| apply Integers.eqm_sym, Integers.eqm_unsigned_repr].
+    eapply Integers.eqm_trans; [apply Integers.eqm_sym, Integers.eqm_unsigned_repr |].
+    apply Integers.eqm_mult; apply Integers.eqm_sym, Integers.eqm_unsigned_repr.
+Qed.
+
+(* Which byte a bool is *)
+Lemma bool_byte_true : forall b : bool,
+    (Integers.signed (@Integers.repr 8 (if b then 255 else 0)) =? Integers.signed (@Integers.repr 8 255)) = b.
+Proof. intros []; vm_compute; reflexivity. Qed.
+
+Lemma bool_byte_false : forall b : bool,
+    (Integers.signed (@Integers.repr 8 (if b then 255 else 0)) =? Integers.signed (@Integers.repr 8 0)) = negb b.
+Proof. intros []; vm_compute; reflexivity. Qed.
+
+Lemma add_repr64 : forall a b : Z, Integers.add (@Integers.repr 64 a) (Integers.repr b) = Integers.repr (a + b).
+Proof.
+    intros. unfold Integers.add. apply Integers.eqm_samerepr.
+    apply Integers.eqm_add; apply Integers.eqm_sym, Integers.eqm_unsigned_repr.
+Qed.
+
+Lemma shl8_repr64 : forall a : Z, Integers.shl (@Integers.repr 64 a) (Integers.repr 8) = Integers.repr (a * 256).
+Proof.
+    intros. unfold Integers.shl.
+    replace (Integers.unsigned (@Integers.repr 64 8)) with 8 by (vm_compute; reflexivity).
+    rewrite Z.shiftl_mul_pow2 by lia. change (2 ^ 8) with 256.
+    apply Integers.eqm_samerepr. apply Integers.eqm_mult; [| apply Integers.eqm_refl].
+    apply Integers.eqm_sym, Integers.eqm_unsigned_repr.
+Qed.
+
+(* A byte's value, as a number *)
+Lemma byte_mod : forall z, 0 <= z < 256 -> @Integers.Z_mod_modulus 8 z = z.
+Proof.
+    intros. rewrite Integers.Z_mod_modulus_eq.
+    replace (@Integers.modulus 8) with 256 by (vm_compute; reflexivity). apply Z.mod_small. lia.
+Qed.

@@ -52,38 +52,41 @@ Definition is_unit (r : Rep) : bool :=
     end.
 
 
-(* The host interface. The names and error codes are the ones of Fpy's wasm host.
+(* The host interface. It is the one of Fpy's wasm host, which F Prime's WasmSequencer
+implements: the functions are in the wasm module fprime_v1.
 
-declare void @panic(i32 code)       ends the program, never returns
-declare i1 @tlm_bool(i64 chan)      current value of a telemetry channel
-declare i64 @tlm_i64(i64 chan)
-declare i64 @tlm_u64(i64 chan)
-declare double @tlm_f64(i64 chan)
+declare void @panic(i32 code)
+    ends the program, never returns
+declare i32 @tlm(i64 chan, ptr time, i32 time_size, ptr value, i32 value_size)
+    reads a telemetry channel. Writes when the channel was last written, time_size bytes,
+    to `time`, and F Prime's serialization of its value, at most value_size bytes, to
+    `value`. Returns 0 if the channel has a value.
 
-If a telemetry channel has no value, then the host ends the program instead of returning
-from @tlm. Fpy's @tlm writes the value to memory, but a call to an external function can't
-write to memory in Vellvm. *)
+RelateFpyToLLVM says what a call to them is in Vellvm. *)
 
+Definition tlm_not_found_code : Z := 3. (* TLM_CHAN_NOT_FOUND *)
 Definition out_of_bounds_code : Z := 11. (* ARRAY_OUT_OF_BOUNDS *)
 Definition overflow_code : Z := 12. (* ARITHMETIC_OVERFLOW *)
+Definition invalid_bool_code : Z := 20. (* DESERIALIZE_ERROR_INVALID_BOOL *)
 Definition inexact_code : Z := 21. (* Fpy doesn't have this one *)
 
-(* Which function reads a telemetry channel of type ty, and the representation of its result.
-Channels can't have the other types. *)
-Definition tlm_func (ty : Ty) : option (string * Rep) :=
+(* The number of bytes of F Prime's serialization of a time *)
+Definition time_size : Z := 11.
+
+(* The number of bytes of F Prime's serialization of a value of type ty. Channels can't have
+the other types. *)
+Definition tlm_size (ty : Ty) : option Z :=
     match ty with
-    | T_Bool => Some ("tlm_bool", R_Bool)
-    | T_I64 => Some ("tlm_i64", R_I64)
-    | T_U64 => Some ("tlm_u64", R_U64)
-    | T_F64 => Some ("tlm_f64", R_F64)
+    | T_Bool => Some 1
+    | T_I64 | T_U64 | T_F64 => Some 8
     | _ => None
-    end.
+    end%Z.
 
 
 (* Programs *)
 
 Record LLVMProgram := {
-    (* @main returns a value with this representation *)
+    (* @fpy_main returns a value with this representation *)
     ret_rep : Rep;
     module : ll_toplevel_entities;
     }.
@@ -129,8 +132,11 @@ Definition emit_check (ok : exp typ) (code : Z) : Emit unit := fun n =>
     inr (tt, [(IVoid 0, call TYPE_Void "check" [(TYPE_I 1, ok); (TYPE_I 32, EXP_Integer (Z.to_num_int code))], [])], n).
 
 Definition i64 : typ := TYPE_I 64.
+Definition i32 : typ := TYPE_I 32.
+Definition i8 : typ := TYPE_I 8.
 Definition i1 : typ := TYPE_I 1.
 Definition double : typ := TYPE_FP FP_double.
+Definition pointer : typ := TYPE_Pointer None.
 
 Definition int_lit (z : Z) : exp typ := EXP_Integer (Z.to_num_int z).
 Definition f64_lit (f : float) : exp typ :=
@@ -372,6 +378,69 @@ Definition emit_array_elim (ra : Rep) (ea : exp typ) (ri : Rep) (ei : exp typ) :
     | _, _ => emit_error (EE_IllTyped "element of a value which is not an array")
     end.
 
+(* Telemetry. @fpy_main has two buffers for what @tlm writes: one for the time, which nothing
+reads, and one for the value. *)
+
+Definition tlm_time : exp typ := EXP_Ident (ID_Local (Name "tlm_time")).
+Definition tlm_value : exp typ := EXP_Ident (ID_Local (Name "tlm_value")).
+
+(* The n bytes of the value buffer from position `off` on *)
+Fixpoint emit_load_bytes (off : Z) (n : nat) : Emit (list (exp typ)) :=
+    match n with
+    | O => ret []
+    | S n' =>
+        p <- emit_op (OP_GetElementPtr i8 (pointer, tlm_value) [(i64, int_lit off)]) ;;
+        byte <- emit_instr (INSTR_Load i8 (pointer, p) []) ;;
+        rest <- emit_load_bytes (off + 1) n' ;;
+        ret (byte :: rest)
+    end.
+
+(* The bytes of the value of a channel, which are `size` bytes. Panics if the channel has
+no value. *)
+Definition emit_tlm_read (chan size : Z) : Emit (list (exp typ)) :=
+    valid <- emit_instr (call i32 "tlm"
+        [(i64, int_lit chan); (pointer, tlm_time); (i32, int_lit time_size); (pointer, tlm_value); (i32, int_lit size)]) ;;
+    found <- emit_op (OP_ICmp false LLVMAst.Eq i32 valid (int_lit 0)) ;;
+    emit_check found tlm_not_found_code ;;
+    emit_load_bytes 0 (Z.to_nat size).
+
+(* The integer whose bytes are those of acc and then `bytes`, highest first:
+acc * 256 + byte for each of them *)
+Fixpoint emit_big_endian (acc : exp typ) (bytes : list (exp typ)) : Emit (exp typ) :=
+    match bytes with
+    | [] => ret acc
+    | byte :: bytes' =>
+        low <- emit_op (OP_Conversion (CONV_Pure (Zext false)) i8 byte i64) ;;
+        high <- emit_op (OP_IBinop (LLVMAst.Mul false false) i64 acc (int_lit 256)) ;;
+        acc' <- emit_op (OP_IBinop (LLVMAst.Add false false) i64 high low) ;;
+        emit_big_endian acc' bytes'
+    end.
+
+(* The value of type ty whose F Prime serialization is `bytes` *)
+Definition emit_deserialize (ty : Ty) (bytes : list (exp typ)) : Emit (Rep * exp typ) :=
+    match ty, bytes with
+    (* true is 0xFF and false is 0x00. Any other byte is a panic, as in Fpy. *)
+    | T_Bool, [byte] =>
+        is_true <- emit_op (OP_ICmp false LLVMAst.Eq i8 byte (int_lit 255)) ;;
+        is_false <- emit_op (OP_ICmp false LLVMAst.Eq i8 byte (int_lit 0)) ;;
+        ok <- emit_op (OP_IBinop (Or false) i1 is_true is_false) ;;
+        emit_check ok invalid_bool_code ;;
+        ret (R_Bool, is_true)
+    | T_I64, _ =>
+        v <- emit_big_endian (int_lit 0) bytes ;;
+        ret (R_I64, v)
+    | T_U64, _ =>
+        v <- emit_big_endian (int_lit 0) bytes ;;
+        ret (R_U64, v)
+    (* the bits of the double, as an integer *)
+    | T_F64, _ =>
+        bits <- emit_big_endian (int_lit 0) bytes ;;
+        v <- emit_op (OP_Conversion CONV_Bitcast i64 bits double) ;;
+        ret (R_F64, v)
+    | _, _ => emit_error (EE_Unsupported "telemetry channel of this type")
+    end.
+
+
 (* The members of a struct, in order. emit is a parameter outside of the fix so that the
 termination checker accepts passing emit_term to it. *)
 Definition emit_members (emit : Term -> Emit (Rep * exp typ))
@@ -415,10 +484,10 @@ Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
         then
             match ctx chan with
             | Some ty =>
-                match tlm_func ty with
-                | Some (func, r) =>
-                    v <- emit_instr (call (typ_of_rep r) func [(i64, int_lit chan)]) ;;
-                    ret (r, v)
+                match tlm_size ty with
+                | Some size =>
+                    bytes <- emit_tlm_read chan size ;;
+                    emit_deserialize ty bytes
                 | None => emit_error (EE_Unsupported "telemetry channel of this type")
                 end
             | None => emit_error (EE_IllTyped "unknown telemetry channel")
@@ -475,27 +544,63 @@ Definition check_func : definition typ (block typ * list (block typ)) :=
             [(IVoid 0, call TYPE_Void "panic" [(TYPE_I 32, EXP_Ident (ID_Local (Name "code")))], [])]
             TERM_Unreachable].
 
-Definition main_func (r : Rep) (c : code typ) (e : exp typ) : definition typ (block typ * list (block typ)) :=
-    define (typ_of_rep r) "main" []
-        (make_block "entry" c
+(* The size of the largest value of the telemetry channels which t reads *)
+Fixpoint max_tlm_size (ctx : tlm_ctx) (t : Term) : Z :=
+    match t with
+    | t_unit | t_bool _ | t_f64 _ | t_i64 _ | t_u64 _ => 0
+    | t_bin_op _ t1 t2 => Z.max (max_tlm_size ctx t1) (max_tlm_size ctx t2)
+    | t_tlm_ident chan =>
+        match ctx chan with
+        | Some ty =>
+            match tlm_size ty with
+            | Some size => size
+            | None => 0
+            end
+        | None => 0
+        end
+    | t_cast _ t' => max_tlm_size ctx t'
+    | t_struct ms => fold_right (fun m size => Z.max (max_tlm_size ctx (fst m)) size) 0 ms
+    | t_array es => fold_right (fun e size => Z.max (max_tlm_size ctx e) size) 0 es
+    | t_struct_elim t' _ => max_tlm_size ctx t'
+    | t_array_elim a idx => Z.max (max_tlm_size ctx a) (max_tlm_size ctx idx)
+    end%Z.
+
+Definition alloca_bytes (name : string) (size : Z) : instr_id * instr typ * list (metadata typ) :=
+    (IId (Name name), INSTR_Alloca i8 [ANN_num_elements (i64, int_lit size)], []).
+
+(* Evaluates the term: c are the instructions and e is the value. value_size is the size of
+the buffer for the values of telemetry channels. *)
+Definition main_func (value_size : Z) (r : Rep) (c : code typ) (e : exp typ)
+    : definition typ (block typ * list (block typ)) :=
+    define (typ_of_rep r) "fpy_main" []
+        (make_block "entry"
+            (alloca_bytes "tlm_time" time_size :: alloca_bytes "tlm_value" value_size :: c)
             match r with
             | R_Unit => TERM_Ret_void
             | _ => TERM_Ret (typ_of_rep r, e)
             end)
         [].
 
-Definition make_module (r : Rep) (c : code typ) (e : exp typ) : ll_toplevel_entities :=
-    [TLE_Declaration (declare TYPE_Void "panic" [TYPE_I 32] [FNATTR_Noreturn]);
-     TLE_Declaration (declare i1 "tlm_bool" [i64] []);
-     TLE_Declaration (declare i64 "tlm_i64" [i64] []);
-     TLE_Declaration (declare i64 "tlm_u64" [i64] []);
-     TLE_Declaration (declare double "tlm_f64" [i64] []);
-     TLE_Definition check_func;
-     TLE_Definition (main_func r c e)].
+(* What the host calls to run the program: the host has no use for the value *)
+Definition entry_func (r : Rep) : definition typ (block typ * list (block typ)) :=
+    define TYPE_Void "main" []
+        (make_block "entry" [(IVoid 0, call (typ_of_rep r) "fpy_main" [], [])] TERM_Ret_void)
+        [].
 
-(* A program whose @main evaluates t and returns its value *)
+(* How wasm finds a function of the host *)
+Definition host_import (name : string) : list fn_attr :=
+    [FNATTR_Key_value ("wasm-import-module", "fprime_v1"); FNATTR_Key_value ("wasm-import-name", name)].
+
+Definition make_module (value_size : Z) (r : Rep) (c : code typ) (e : exp typ) : ll_toplevel_entities :=
+    [TLE_Declaration (declare TYPE_Void "panic" [i32] (FNATTR_Noreturn :: host_import "panic"));
+     TLE_Declaration (declare i32 "tlm" [i64; pointer; i32; pointer; i32] (host_import "tlm"));
+     TLE_Definition check_func;
+     TLE_Definition (main_func value_size r c e);
+     TLE_Definition (entry_func r)].
+
+(* A program whose @fpy_main evaluates t and returns its value *)
 Definition emit_program (ctx : tlm_ctx) (t : Term) : EmitError + LLVMProgram :=
     match emit_term ctx t 0%Z with
     | inl err => inl err
-    | inr ((r, e), c, _) => inr {| ret_rep := r; module := make_module r c e |}
+    | inr ((r, e), c, _) => inr {| ret_rep := r; module := make_module (max_tlm_size ctx t) r c e |}
     end.

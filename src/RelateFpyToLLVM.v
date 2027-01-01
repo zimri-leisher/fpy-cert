@@ -7,10 +7,12 @@ From ExtLib Require Import Structures.Maps.
 From Flocq Require Import IEEE754.Binary.
 From ITree Require Import ITree Basics.HeterogeneousRelations Eq.Eqit Eq.Rutt.
 From Vellvm Require Import Floats IEEE754_extra Syntax Semantics Params ParamsV IPtrInfinite Interfaces.Memory.
+From Vellvm Require Import Utils.ListUtil Utils.IntMaps Implementations.Memory Semantics.Libraries.
 From FpyCert Require Import Syntax State SyntacticTyping Denote EmitLLVM.
 
-Import ListNotations.
+Import ListNotations ITreeNotations.
 Local Open Scope string_scope.
+Local Open Scope itree_scope.
 
 #[local] Instance Pa : Params := @ParamsV IPZ IPZTheory.
 
@@ -66,66 +68,146 @@ with members_rel : list (Rep * name) -> list (Value * name) -> list dvalue -> Pr
     .
 
 
+(* The host *)
+
+(* The host's functions, as Vellvm runs them. A call is a HostCall event with the name of the
+function, and the host answers the event. *)
+
+(* Nothing is said about the answer: the host doesn't return from @panic *)
+Definition host_panic : function_denotation :=
+    fun args => answer <- trigger (HostCall "panic" args) ;; Ret (inr answer).
+
+(* Writes bytes to memory, from address p on *)
+Fixpoint store_bytes (p : ptr) (bytes : list dvalue) : CFGtop unit :=
+    match bytes with
+    | [] => Ret tt
+    | byte :: bytes' =>
+        store (DTYPE_I 8) (DVALUE_Base (DVALUE_Pointer p)) byte ;;
+        p' <- EOU_to_itree (ptr_byte_offset p 1%Z) ;;
+        store_bytes p' bytes'
+    end.
+
+(* What @tlm does with the host's answer, which is what @tlm returns and the bytes for each
+buffer: it writes the bytes *)
+Definition write_tlm_answer (time value : ptr) (answer : dvalue) : CFGtop (exc + dvalue) :=
+    match answer with
+    | DVALUE_Struct false [valid; DVALUE_Array false time_bytes; DVALUE_Array false value_bytes] =>
+        store_bytes time time_bytes ;;
+        store_bytes value value_bytes ;;
+        Ret (inr valid)
+    | _ => raise "@tlm: answer"
+    end.
+
+(* The event has the channel and the sizes of the two buffers *)
+Definition host_tlm : function_denotation :=
+    fun args =>
+        match args with
+        | [chan; DVALUE_Base (DVALUE_Pointer time); time_size; DVALUE_Base (DVALUE_Pointer value); value_size] =>
+            answer <- trigger (HostCall "tlm" [chan; time_size; value_size]) ;;
+            write_tlm_answer time value answer
+        | _ => raise "@tlm: arguments"
+        end.
+
+(* The functions of the host which a program declares. EmitLLVM says what they do. *)
+Definition host_funcs : list (function_id * function_denotation) :=
+    [(Name "panic", host_panic); (Name "tlm", host_tlm)].
+
+
+(* F Prime's serialization *)
+
+(* The 8 bytes of x, highest first *)
+Definition big_endian (x : Z) : list (@Integers.bit_int 8) :=
+    map (fun k => Integers.repr (x / 2 ^ (8 * k))) [7; 6; 5; 4; 3; 2; 1; 0]%Z.
+
+(* `serializes ty v bytes`: bytes are F Prime's serialization of v, which has type ty *)
+Variant serializes : Ty -> Value -> list (@Integers.bit_int 8) -> Prop :=
+    | S_Bool :
+        forall b, serializes T_Bool (v_bool b) [Integers.repr (if b then 255 else 0)]
+    | S_I64 :
+        forall x, serializes T_I64 (v_i64 x) (big_endian (Integers.unsigned x))
+    | S_U64 :
+        forall x, serializes T_U64 (v_u64 x) (big_endian (Integers.unsigned x))
+    (* a double is serialized as its bits *)
+    | S_F64 :
+        forall f, serializes T_F64 (v_f64 f) (big_endian (Integers.unsigned (Float.to_bits f)))
+    .
+
+
 (* Running a program *)
 
 (* The initial state of Vellvm's interpreter *)
 Definition init_state : FusedS :=
     (initial_state, ((Build_stack_frame Maps.empty None None, []), Maps.empty)).
 
-(* The behavior of calling @main *)
-Definition denote_llvm (p : LLVMProgram) : MCFGbot (Res dvalue) :=
-    interpreter_gen (dtyp_of_rep (ret_rep p)) (Name "main") (Ret []) (module p).
+(* Vellvm's [denote_vellvm], with `hosts` next to Vellvm's own library functions. A library
+function is one which the module declares and whose behavior is written in Rocq, like puts.
+A call to any other declared function is an event with the function's address. *)
+Definition denote_module (hosts : list (function_id * function_denotation))
+    (ret : dtyp) (entry : function_id) (args : list dvalue) (m : CFG.mcfg dtyp) : MCFGtop dvalue :=
+    build_global_environment m ;;
+    defns <- map_monad address_one_function (m_definitions m) ;;
+    libraries <- map_monad address_one_library_function (hosts ++ library_functions (m_declarations m)) ;;
+    addr <- gread entry ;;
+    rv <- denote_mcfg (IP.of_list (defns ++ libraries)) ret addr args ;;
+    match rv with
+    | inl exc => raiseLLVM exc
+    | inr rv => Ret rv
+    end.
 
-(* f is the address of the function called `name` in p *)
-Definition func_addr (p : LLVMProgram) (name : string) (f : dvalue) : Prop :=
-    exists mem stack globals,
-    eutt eq
-        (interp_mcfg (build_global_environment (convert_types (mcfg_of_tle (link PREDEFINED_FUNCTIONS (module p))))) init_state)
-        (Ret ((mem, (stack, globals)), tt)) /\
-    Maps.lookup (Name name) globals = Some f.
+(* The behavior of calling @fpy_main *)
+Definition denote_llvm (p : LLVMProgram) : MCFGbot (Res dvalue) :=
+    interp_mcfg
+        (denote_module host_funcs (dtyp_of_rep (ret_rep p)) (Name "fpy_main") []
+            (convert_types (mcfg_of_tle (link PREDEFINED_FUNCTIONS (module p)))))
+        init_state.
 
 
 (* Relation between Fpy and LLVM behavior *)
 
 Definition dv_i (w : positive) (z : Z) : dvalue := DVALUE_Base (DVALUE_I w (Integers.repr z)).
 
+Definition dv_byte (b : @Integers.bit_int 8) : dvalue := DVALUE_Base (DVALUE_I 8 b).
+
+(* A call to the host's @panic *)
+Definition panic_call (code : Z) : MCFGEbot dvalue :=
+    inl1 (HostCall "panic" [dv_i 32 code]).
+
+(* A call to the host's @tlm, with a buffer of `size` bytes for the value *)
+Definition tlm_call (chan : @Integers.bit_int 64) (size : Z) : MCFGEbot dvalue :=
+    inl1 (HostCall "tlm" [DVALUE_Base (DVALUE_I 64 chan); dv_i 32 time_size; dv_i 32 size]).
+
+(* An answer to it: what @tlm returns, and the bytes of the time and of the value *)
+Definition tlm_answer (valid : Z) (time value : list (@Integers.bit_int 8)) : dvalue :=
+    DVALUE_Struct false [dv_i 32 valid; DVALUE_Array false (map dv_byte time); DVALUE_Array false (map dv_byte value)].
+
 (* Which LLVM event each Fpy event becomes: always a call to one of the host's functions.
 There is no case for IllFormedE, so a tree with a type error is not related to any program.
-There is also no case for LLVM's UB, OOM, exception and failure events, so a program
-related to an Fpy tree never raises them. *)
-Variant event_rel (ctx : tlm_ctx) (p : LLVMProgram) : prerel AllE MCFGEbot :=
+There is also no case for LLVM's UB, OOM, exception and failure events, or for a call to
+a function which is not the host's, so a program related to an Fpy tree never raises them. *)
+Variant event_rel (ctx : tlm_ctx) : prerel AllE MCFGEbot :=
     | ER_Overflow :
-        forall f,
-        func_addr p "panic" f ->
-        event_rel ctx p void dvalue (inl1 (inl1 Overflow)) (inl1 (ExternalCall DTYPE_Void f [dv_i 32 overflow_code]))
+        event_rel ctx void dvalue (inl1 (inl1 Overflow)) (panic_call overflow_code)
     | ER_Inexact :
-        forall f,
-        func_addr p "panic" f ->
-        event_rel ctx p void dvalue (inl1 (inl1 Inexact)) (inl1 (ExternalCall DTYPE_Void f [dv_i 32 inexact_code]))
+        event_rel ctx void dvalue (inl1 (inl1 Inexact)) (panic_call inexact_code)
     | ER_OutOfBounds :
-        forall f,
-        func_addr p "panic" f ->
-        event_rel ctx p void dvalue (inl1 (inl1 OutOfBounds)) (inl1 (ExternalCall DTYPE_Void f [dv_i 32 out_of_bounds_code]))
+        event_rel ctx void dvalue (inl1 (inl1 OutOfBounds)) (panic_call out_of_bounds_code)
     | ER_GetTlm :
-        forall f chan ty name r,
+        forall chan ty size,
         ctx (Integers.signed chan) = Some ty ->
-        tlm_func ty = Some (name, r) ->
-        func_addr p name f ->
-        event_rel ctx p Value dvalue
-            (inr1 (GetTlm (Integers.signed chan)))
-            (inl1 (ExternalCall (dtyp_of_rep r) f [DVALUE_Base (DVALUE_I 64 chan)]))
+        tlm_size ty = Some size ->
+        event_rel ctx Value dvalue (inr1 (GetTlm (Integers.signed chan))) (tlm_call chan size)
     .
 
-(* What we assume about the host: it answers a telemetry read with the representation of a
-value of the channel's type. There is no case for panics, so nothing is assumed (or
-proved) about what happens if @panic returns. *)
+(* What we assume about the host: it answers a telemetry read with 0 (the channel has a
+value), a time, and F Prime's serialization of a value of the channel's type. There is no
+case for panics, so nothing is assumed (or proved) about what happens if @panic returns. *)
 Variant answer_rel (ctx : tlm_ctx) : postrel AllE MCFGEbot :=
     | AR_GetTlm :
-        forall z ty name r v call d,
+        forall z ty v call time bytes,
         ctx z = Some ty ->
-        tlm_func ty = Some (name, r) ->
-        value_rel r v d ->
-        answer_rel ctx Value dvalue (inr1 (GetTlm z)) v (inl1 call) d
+        Z.of_nat (length time) = time_size ->
+        serializes ty v bytes ->
+        answer_rel ctx Value dvalue (inr1 (GetTlm z)) v (inl1 call) (tlm_answer 0 time bytes)
     .
 
 Definition result_rel (p : LLVMProgram) (v : Value) (r : Res dvalue) : Prop :=
@@ -133,7 +215,7 @@ Definition result_rel (p : LLVMProgram) (v : Value) (r : Res dvalue) : Prop :=
 
 (* rutt is eutt for trees which have different event types *)
 Definition tree_rel (ctx : tlm_ctx) (p : LLVMProgram) : UnhandledTree -> MCFGbot (Res dvalue) -> Prop :=
-    rutt (event_rel ctx p) (answer_rel ctx) (result_rel p).
+    rutt (event_rel ctx) (answer_rel ctx) (result_rel p).
 
 
 (* If emit_program accepts a term, then the program does what the term does.
@@ -171,12 +253,12 @@ Fixpoint supported (ctx : tlm_ctx) (t : Term) : bool :=
     match t with
     | t_unit | t_bool _ | t_f64 _ | t_i64 _ | t_u64 _ => true
     | t_bin_op _ t1 t2 => supported ctx t1 && supported ctx t2
-    (* a channel whose id is not an i64, or whose type the host has no function to read *)
+    (* a channel whose id is not an i64, or whose type the emitter can't deserialize *)
     | t_tlm_ident chan =>
         fits_i64 chan &&
         match ctx chan with
         | Some ty =>
-            match tlm_func ty with
+            match tlm_size ty with
             | Some _ => true
             | None => false
             end

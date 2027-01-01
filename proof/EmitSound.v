@@ -48,6 +48,19 @@ Qed.
 (* A part of the emitter whose result doesn't matter, and then the rest *)
 Ltac skip := eapply results_bind; [apply results_true | intros ? _].
 
+(* The value which the emitter reads from the bytes of a telemetry channel has the
+   representation of the channel's type *)
+Lemma results_deserialize : forall ty bytes,
+    results (emit_deserialize ty bytes) (fun re => fst re = rep_of_ty ty).
+Proof.
+    intros ty bytes. destruct ty; try apply results_error; cbn [emit_deserialize].
+    - destruct bytes as [| byte [| ? ?]]; try apply results_error.
+      skip. skip. skip. skip. apply results_ret. reflexivity.
+    - skip. skip. apply results_ret. reflexivity.
+    - skip. apply results_ret. reflexivity.
+    - skip. apply results_ret. reflexivity.
+Qed.
+
 (** * Types *)
 
 Lemma Ty_ind' (P : Ty -> Prop) :
@@ -267,11 +280,11 @@ Section Terms.
         - (* telemetry *)
           destruct (fits_i64 chan) eqn:Hfits; [| apply results_error].
           destruct (ctx chan) as [ty |] eqn:Hctx; [| apply results_error].
-          destruct (tlm_func ty) as [[func r] |] eqn:Hfunc; [| apply results_error].
-          skip. apply results_ret.
+          destruct (tlm_size ty) as [size |] eqn:Hsize; [| apply results_error].
+          skip. eapply results_weaken; [apply results_deserialize |]. intros [r e] Hr.
           exists ty. split; [constructor; exact Hctx |]. split.
-          + cbn [supported]. rewrite Hfits, Hctx, Hfunc. reflexivity.
-          + destruct ty; try discriminate Hfunc; injection Hfunc as _ <-; reflexivity.
+          + cbn [supported]. rewrite Hfits, Hctx, Hsize. reflexivity.
+          + exact Hr.
         - (* cast *)
           eapply results_bind; [exact IHtm |]. intros [r e] (from & Hty & Hsup & Hr). cbn [fst] in Hr. subst r.
           eapply results_weaken; [apply results_cast; eapply typed_has_rep; eassumption |].

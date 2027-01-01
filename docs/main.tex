@@ -339,7 +339,7 @@ the observable events
 
 \begin{itemize}
   \item $\llbracket t \rrbracket_{\mathrm{Fpy}}$ is $\mathsf{denote\_term}\;t$, the tree of Fpy events before any are handled.
-  \item $\llbracket p \rrbracket_{\mathrm{LLVM}}$ is $\mathsf{denote\_llvm}\;p$, Vellvm's interpretation of calling \texttt{@main} in $p$'s module, with external calls left as events.
+  \item $\llbracket p \rrbracket_{\mathrm{LLVM}}$ is $\mathsf{denote\_llvm}\;p$, Vellvm's interpretation of calling \texttt{@fpy\_main} in $p$'s module, with the calls to the host's functions \texttt{panic} and \texttt{tlm} left as events.
 \end{itemize}
 
 $\mathsf{rutt}\;E\;A\;R$ is the largest relation on trees such that related

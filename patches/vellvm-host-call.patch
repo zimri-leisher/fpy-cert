@@ -1,0 +1,17 @@
+diff --git a/src/rocq/Semantics/LLVMEvents.v b/src/rocq/Semantics/LLVMEvents.v
+index de82019b..2c153882 100644
+--- a/src/rocq/Semantics/LLVMEvents.v
++++ b/src/rocq/Semantics/LLVMEvents.v
+@@ -129,7 +129,11 @@ Section withParams.
+       ExternalCallE unit
+     (* This event corresponds to writing to the [stderr] channel. ] *)
+     | IO_stderr (str : list int8) :
+-      ExternalCallE unit.
++      ExternalCallE unit
++    (* A call to a function of the host, which has a name and no address. The Rocq
++       model of a host function raises it to get the host's answer. *)
++    | HostCall (name : string) (args : list dvalue) :
++      ExternalCallE dvalue.
+   Definition external_call {E} `{ExternalCallE -< E} t f args : itree E _ := trigger (ExternalCall t f args).
+   Definition io_stdout     {E} `{ExternalCallE -< E} str      : itree E _ := trigger (IO_stdout str).
+   Definition io_stderr     {E} `{ExternalCallE -< E} str      : itree E _ := trigger (IO_stderr str).
