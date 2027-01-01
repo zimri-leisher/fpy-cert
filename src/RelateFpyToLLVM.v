@@ -170,7 +170,7 @@ Variant event_rel (ctx : tlm_ctx) : prerel AllE MCFGEbot :=
     | ER_GetTlm :
         forall chan ty size,
         ctx (Integers.signed chan) = Some ty ->
-        tlm_size ty = Some size ->
+        serialized_size ty = Some size ->
         event_rel ctx Value dvalue (inr1 (GetTlm (Integers.signed chan))) (tlm_call chan size)
     .
 
@@ -234,7 +234,7 @@ Fixpoint supported (ctx : tlm_ctx) (t : Term) : bool :=
         fits_i64 chan &&
         match ctx chan with
         | Some ty =>
-            match tlm_size ty with
+            match serialized_size ty with
             | Some _ => true
             | None => false
             end

@@ -864,7 +864,7 @@ Section Terms.
         emits (emit_deserialize ty xs) (Ret v : itree AllE Value) n env repr_ok.
     Proof.
         intros * Hser Hxs. destruct Hser as [b | x | x | f].
-        - (* a bool is the byte 0xFF or 0x00, so the check of the byte passes *)
+        - (* a bool is the true byte or the false byte, so the check of the byte passes *)
           inversion Hxs as [| x b' xs' bytes' Hx Hnil]; subst. inversion Hnil; subst. cbn [emit_deserialize].
           op has_icmp eval_eq as is_true Htrue. rewrite bool_byte_true in Htrue.
           op has_icmp eval_eq as is_false Hfalse. rewrite bool_byte_false in Hfalse.
@@ -964,7 +964,7 @@ Section Terms.
         - (* a telemetry read: the bytes of the value, and then the value *)
           destruct (fits_i64 z) eqn:Hw; [| apply emits_error].
           destruct (ctx z) as [ty |] eqn:Hctx; [| apply emits_error].
-          destruct (tlm_size ty) as [size |] eqn:Hsize; [| apply emits_error].
+          destruct (serialized_size ty) as [size |] eqn:Hsize; [| apply emits_error].
           assert (Hz : Integers.signed (@Integers.repr 64 z) = z).
           { apply andb_true_iff in Hw as [Hlo Hhi]. apply Z.leb_le in Hlo. apply Z.ltb_lt in Hhi.
             apply signed_repr_fits. unfold fits. change (Z.pos 64 - 1) with 63. lia. }

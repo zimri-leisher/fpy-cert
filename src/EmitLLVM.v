@@ -389,10 +389,10 @@ Fixpoint emit_big_endian (acc : exp typ) (bytes : list (exp typ)) : Emit (exp ty
 (* The value of type ty whose F Prime serialization is `bytes` *)
 Definition emit_deserialize (ty : Ty) (bytes : list (exp typ)) : Emit (Rep * exp typ) :=
     match ty, bytes with
-    (* true is 0xFF and false is 0x00. Any other byte is a panic, as in Fpy. *)
+    (* A byte which is neither true nor false is a panic *)
     | T_Bool, [byte] =>
-        is_true <- emit_op (OP_ICmp false LLVMAst.Eq i8 byte (int_lit 255)) ;;
-        is_false <- emit_op (OP_ICmp false LLVMAst.Eq i8 byte (int_lit 0)) ;;
+        is_true <- emit_op (OP_ICmp false LLVMAst.Eq i8 byte (int_lit serialized_true)) ;;
+        is_false <- emit_op (OP_ICmp false LLVMAst.Eq i8 byte (int_lit serialized_false)) ;;
         ok <- emit_op (OP_IBinop (Or false) i1 is_true is_false) ;;
         emit_check ok invalid_bool_code ;;
         ret (R_Bool, is_true)
@@ -454,7 +454,7 @@ Fixpoint emit_term (ctx : tlm_ctx) (t : Term) : Emit (Rep * exp typ) :=
         then
             match ctx chan with
             | Some ty =>
-                match tlm_size ty with
+                match serialized_size ty with
                 | Some size =>
                     bytes <- emit_tlm_read chan size ;;
                     emit_deserialize ty bytes
@@ -522,7 +522,7 @@ Fixpoint max_tlm_size (ctx : tlm_ctx) (t : Term) : Z :=
     | t_tlm_ident chan =>
         match ctx chan with
         | Some ty =>
-            match tlm_size ty with
+            match serialized_size ty with
             | Some size => size
             | None => 0
             end

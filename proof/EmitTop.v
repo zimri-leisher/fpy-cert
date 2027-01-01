@@ -197,7 +197,7 @@ Proof.
     intros ctx.
     induction t as [| b | f | b | b | op t1 IHt1 t2 IHt2 | z | ty t IHt | ms IHms | es IHes | t IHt x | t IHt idx IHidx]
       using SyntacticTypingFacts.Term_ind'; cbn [max_tlm_size]; try lia.
-    - destruct (ctx z) as [ty |]; [| lia]. destruct (tlm_size ty) as [size |] eqn:E; [exact (@tlm_size_bound ty size E) | lia].
+    - destruct (ctx z) as [ty |]; [| lia]. destruct (serialized_size ty) as [size |] eqn:E; [exact (@serialized_size_bound ty size E) | lia].
     - induction IHms as [| m ms Hm _ IH]; cbn [fold_right]; lia.
     - induction IHes as [| e es He _ IH]; cbn [fold_right]; lia.
 Qed.

@@ -280,7 +280,7 @@ Section Terms.
         - (* telemetry *)
           destruct (fits_i64 chan) eqn:Hfits; [| apply results_error].
           destruct (ctx chan) as [ty |] eqn:Hctx; [| apply results_error].
-          destruct (tlm_size ty) as [size |] eqn:Hsize; [| apply results_error].
+          destruct (serialized_size ty) as [size |] eqn:Hsize; [| apply results_error].
           skip. eapply results_weaken; [apply results_deserialize |]. intros [r e] Hr.
           exists ty. split; [constructor; exact Hctx |]. split.
           + cbn [supported]. rewrite Hfits, Hctx, Hsize. reflexivity.

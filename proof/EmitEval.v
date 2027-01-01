@@ -4,7 +4,7 @@
 From Stdlib Require Import ZArith NArith Bool Lia Eqdep_dec List.
 From Flocq Require Import IEEE754.Binary.
 From Vellvm Require Import Floats IEEE754_extra Integers Syntax Semantics Semantics.VellvmFloats Semantics.Operations.Conversion Params.
-From FpyCert Require Import VellvmRun Syntax Denote EmitLLVM EmitFloats.
+From FpyCert Require Import VellvmRun Syntax Denote HostInterface EmitLLVM EmitFloats.
 
 Import ListNotations.
 Local Open Scope Z_scope.
@@ -373,11 +373,13 @@ Qed.
 
 (* Which byte a bool is *)
 Lemma bool_byte_true : forall b : bool,
-    (Integers.signed (@Integers.repr 8 (if b then 255 else 0)) =? Integers.signed (@Integers.repr 8 255)) = b.
+    (Integers.signed (@Integers.repr 8 (if b then serialized_true else serialized_false))
+       =? Integers.signed (@Integers.repr 8 serialized_true)) = b.
 Proof. intros []; vm_compute; reflexivity. Qed.
 
 Lemma bool_byte_false : forall b : bool,
-    (Integers.signed (@Integers.repr 8 (if b then 255 else 0)) =? Integers.signed (@Integers.repr 8 0)) = negb b.
+    (Integers.signed (@Integers.repr 8 (if b then serialized_true else serialized_false))
+       =? Integers.signed (@Integers.repr 8 serialized_false)) = negb b.
 Proof. intros []; vm_compute; reflexivity. Qed.
 
 Lemma add_repr64 : forall a b : Z, Integers.add (@Integers.repr 64 a) (Integers.repr b) = Integers.repr (a + b).
