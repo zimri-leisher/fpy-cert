@@ -6,7 +6,7 @@ From ExtLib Require Import Structures.Maps Structures.Monads.
 From ITree Require Import ITree ITreeFacts.
 From Vellvm Require Import Floats IEEE754_extra Integers Syntax Utils Params Semantics Semantics.VellvmFloats Interfaces.Memory ParamsV IPtrInfinite.
 From Vellvm Require Import Implementations.Memory Semantics.Operations.Conversion Numeric.Rocqlib.
-From FpyCert Require Import VellvmRun Syntax State Denote EmitLLVM RelateFpyToLLVM EmitFloats EmitEval EmitLogic.
+From FpyCert Require Import VellvmRun Syntax State Denote HostInterface EmitLLVM RelateFpyToLLVM EmitFloats EmitEval EmitLogic.
 From FpyCert Require SyntacticTypingFacts.
 From Stdlib Require Classical_Prop.
 

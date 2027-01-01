@@ -16,6 +16,7 @@ src/Semantics.v
 src/Evaluate.v
 src/LLVMBuilder.v
 src/Codegen.v
+src/HostInterface.v
 src/EmitLLVM.v
 src/RelateFpyToLLVM.v
 src/Compiler.v

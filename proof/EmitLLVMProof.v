@@ -6,7 +6,7 @@ From ExtLib Require Import Structures.Maps Structures.Monads.
 From ITree Require Import ITree ITreeFacts Basics.HeterogeneousRelations Eq.Rutt Eq.RuttFacts.
 From Vellvm Require Import Floats Integers Syntax Utils Params Semantics Interfaces.Memory ParamsV IPtrInfinite.
 From Vellvm Require Import Implementations.Memory Semantics.Libraries.
-From FpyCert Require Import VellvmRun Syntax State Denote EmitLLVM RelateFpyToLLVM EmitLogic EmitTop.
+From FpyCert Require Import VellvmRun Syntax State Denote HostInterface EmitLLVM RelateFpyToLLVM EmitLogic EmitTop.
 
 Import ListNotations ITreeNotations.
 Local Open Scope string_scope.

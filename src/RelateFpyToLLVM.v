@@ -1,14 +1,10 @@
-(** What it means for an LLVM program to do what an FpyE term does: which LLVM values
-    represent Fpy values, which LLVM events correspond to Fpy events, and the statements
-    that [emit_program] is correct and which terms it accepts. The proofs are in proof/. *)
-
 From Stdlib Require Import ZArith String List.
 From ExtLib Require Import Structures.Maps.
 From Flocq Require Import IEEE754.Binary.
 From ITree Require Import ITree Basics.HeterogeneousRelations Eq.Eqit Eq.Rutt.
 From Vellvm Require Import Floats IEEE754_extra Syntax Semantics Params ParamsV IPtrInfinite Interfaces.Memory.
 From Vellvm Require Import Utils.ListUtil Utils.IntMaps Implementations.Memory Semantics.Libraries.
-From FpyCert Require Import Syntax State SyntacticTyping Denote EmitLLVM.
+From FpyCert Require Import Syntax State SyntacticTyping Denote HostInterface EmitLLVM.
 
 Import ListNotations ITreeNotations.
 Local Open Scope string_scope.
@@ -108,29 +104,9 @@ Definition host_tlm : function_denotation :=
         | _ => raise "@tlm: arguments"
         end.
 
-(* The functions of the host which a program declares. EmitLLVM says what they do. *)
+(* The functions of the host which a program declares. HostInterface says what they do. *)
 Definition host_funcs : list (function_id * function_denotation) :=
     [(Name "panic", host_panic); (Name "tlm", host_tlm)].
-
-
-(* F Prime's serialization *)
-
-(* The 8 bytes of x, highest first *)
-Definition big_endian (x : Z) : list (@Integers.bit_int 8) :=
-    map (fun k => Integers.repr (x / 2 ^ (8 * k))) [7; 6; 5; 4; 3; 2; 1; 0]%Z.
-
-(* `serializes ty v bytes`: bytes are F Prime's serialization of v, which has type ty *)
-Variant serializes : Ty -> Value -> list (@Integers.bit_int 8) -> Prop :=
-    | S_Bool :
-        forall b, serializes T_Bool (v_bool b) [Integers.repr (if b then 255 else 0)]
-    | S_I64 :
-        forall x, serializes T_I64 (v_i64 x) (big_endian (Integers.unsigned x))
-    | S_U64 :
-        forall x, serializes T_U64 (v_u64 x) (big_endian (Integers.unsigned x))
-    (* a double is serialized as its bits *)
-    | S_F64 :
-        forall f, serializes T_F64 (v_f64 f) (big_endian (Integers.unsigned (Float.to_bits f)))
-    .
 
 
 (* Running a program *)
@@ -206,7 +182,7 @@ Variant answer_rel (ctx : tlm_ctx) : postrel AllE MCFGEbot :=
         forall z ty v call time bytes,
         ctx z = Some ty ->
         Z.of_nat (length time) = time_size ->
-        serializes ty v bytes ->
+        deserialize ty bytes = Some v ->
         answer_rel ctx Value dvalue (inr1 (GetTlm z)) v (inl1 call) (tlm_answer 0 time bytes)
     .
 

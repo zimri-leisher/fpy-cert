@@ -1,11 +1,12 @@
-(** The emitter: from an FpyE term to an LLVM program. What it means for the program to be
-    correct is in [RelateFpyToLLVM]. *)
+(** The emitter: from an FpyE term to an LLVM program. The functions of the host which the
+    program calls are in [HostInterface], and what it means for the program to be correct
+    is in [RelateFpyToLLVM]. *)
 
 From Stdlib Require Import ZArith String List.
 From ExtLib Require Import Structures.Monads.
 From Flocq Require Import IEEE754.Binary.
 From Vellvm Require Import Floats IEEE754_extra Syntax Semantics Params ParamsV IPtrInfinite Interfaces.Memory.
-From FpyCert Require Import Syntax State SyntacticTyping.
+From FpyCert Require Import Syntax State SyntacticTyping HostInterface.
 
 Import ListNotations MonadNotation.
 Local Open Scope string_scope.
@@ -50,37 +51,6 @@ Definition is_unit (r : Rep) : bool :=
     | R_Unit => true
     | _ => false
     end.
-
-
-(* The host interface. It is the one of Fpy's wasm host, which F Prime's WasmSequencer
-implements: the functions are in the wasm module fprime_v1.
-
-declare void @panic(i32 code)
-    ends the program, never returns
-declare i32 @tlm(i64 chan, ptr time, i32 time_size, ptr value, i32 value_size)
-    reads a telemetry channel. Writes when the channel was last written, time_size bytes,
-    to `time`, and F Prime's serialization of its value, at most value_size bytes, to
-    `value`. Returns 0 if the channel has a value.
-
-RelateFpyToLLVM says what a call to them is in Vellvm. *)
-
-Definition tlm_not_found_code : Z := 3. (* TLM_CHAN_NOT_FOUND *)
-Definition out_of_bounds_code : Z := 11. (* ARRAY_OUT_OF_BOUNDS *)
-Definition overflow_code : Z := 12. (* ARITHMETIC_OVERFLOW *)
-Definition invalid_bool_code : Z := 20. (* DESERIALIZE_ERROR_INVALID_BOOL *)
-Definition inexact_code : Z := 21. (* Fpy doesn't have this one *)
-
-(* The number of bytes of F Prime's serialization of a time *)
-Definition time_size : Z := 11.
-
-(* The number of bytes of F Prime's serialization of a value of type ty. Channels can't have
-the other types. *)
-Definition tlm_size (ty : Ty) : option Z :=
-    match ty with
-    | T_Bool => Some 1
-    | T_I64 | T_U64 | T_F64 => Some 8
-    | _ => None
-    end%Z.
 
 
 (* Programs *)

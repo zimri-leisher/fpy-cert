@@ -4,7 +4,7 @@
 From Stdlib Require Import ZArith String List Bool Lia.
 From ExtLib Require Import Structures.Monads.
 From Vellvm Require Import Syntax.
-From FpyCert Require Import Syntax State SyntacticTyping SyntacticTypingFacts EmitLLVM RelateFpyToLLVM EmitComplete.
+From FpyCert Require Import Syntax State SyntacticTyping SyntacticTypingFacts HostInterface EmitLLVM RelateFpyToLLVM EmitComplete.
 
 Import ListNotations.
 

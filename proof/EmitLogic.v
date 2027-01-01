@@ -17,7 +17,7 @@ From ITree Require Import Basics.HeterogeneousRelations Eq.Rutt Eq.RuttFacts.
 From Paco Require Import paco.
 From Vellvm Require Import Floats Syntax Utils Params Semantics Interfaces.Memory ParamsV IPtrInfinite Theory.Equational.
 From Vellvm Require Import Implementations.Memory Semantics.Libraries Semantics.VellvmFloats.
-From FpyCert Require Import VellvmRun VellvmMem VellvmMem64 Syntax State Denote EmitLLVM EmitEval RelateFpyToLLVM.
+From FpyCert Require Import VellvmRun VellvmMem VellvmMem64 Syntax State Denote HostInterface EmitLLVM EmitEval RelateFpyToLLVM.
 
 Import ListNotations ITreeNotations.
 Local Open Scope string_scope.
@@ -575,6 +575,26 @@ Proof.
     rewrite bytes_to_double by apply byte_k_bounds. rewrite bytes8_byte_k by exact Hu. reflexivity.
 Qed.
 
+(** * Serialization as a relation *)
+
+(** The 8 bytes of x, highest first *)
+Definition big_endian (x : Z) : list (@Integers.bit_int 8) :=
+    map (fun k => Integers.repr (x / 2 ^ (8 * k))) [7; 6; 5; 4; 3; 2; 1; 0]%Z.
+
+(** [serializes ty v bytes]: bytes are F Prime's serialization of v, which has type ty.
+    It is [deserialize] as a relation ([deserialize_serializes]), which is what the proofs
+    about the emitted code take apart. *)
+Variant serializes : Ty -> Value -> list (@Integers.bit_int 8) -> Prop :=
+    | S_Bool :
+        forall b, serializes T_Bool (v_bool b) [Integers.repr (if b then 255 else 0)]
+    | S_I64 :
+        forall x, serializes T_I64 (v_i64 x) (big_endian (Integers.unsigned x))
+    | S_U64 :
+        forall x, serializes T_U64 (v_u64 x) (big_endian (Integers.unsigned x))
+    | S_F64 :
+        forall f, serializes T_F64 (v_f64 f) (big_endian (Integers.unsigned (Float.to_bits f)))
+    .
+
 (** Reading the bytes of [big_endian x], highest first, gives x back *)
 Lemma big_endian_value : forall x, 0 <= x < two64 ->
     fold_left (fun z (b : @Integers.bit_int 8) => z * 256 + Integers.unsigned b) (big_endian x) 0 = x.
@@ -585,6 +605,98 @@ Proof.
     revert E.
     repeat match goal with |- context [(?a / ?b) mod 256] => generalize ((a / b) mod 256); intro end.
     intros. lia.
+Qed.
+
+Lemma of_big_endian_app : forall bytes b,
+    of_big_endian (bytes ++ [b]) = of_big_endian bytes * 256 + Integers.unsigned b.
+Proof. intros. unfold of_big_endian. rewrite fold_left_app. reflexivity. Qed.
+
+(** Different bytes are different numbers *)
+Lemma of_big_endian_inj : forall bytes bytes' : list (@Integers.bit_int 8),
+    length bytes = length bytes' -> of_big_endian bytes = of_big_endian bytes' -> bytes = bytes'.
+Proof.
+    induction bytes as [| b bytes IH] using rev_ind; intros bytes' Hlen E.
+    - destruct bytes'; [reflexivity | discriminate].
+    - destruct bytes' as [| b' bytes' _] using rev_ind.
+      + rewrite length_app in Hlen. cbn [length] in Hlen. lia.
+      + rewrite !of_big_endian_app in E. rewrite !length_app in Hlen. cbn [length] in Hlen.
+        pose proof (Integers.unsigned_range b) as Hb. pose proof (Integers.unsigned_range b') as Hb'.
+        replace (@Integers.modulus 8) with 256 in Hb, Hb' by (vm_compute; reflexivity).
+        assert (Eb : Integers.unsigned b = Integers.unsigned b') by lia.
+        assert (Ebytes : of_big_endian bytes = of_big_endian bytes') by lia.
+        rewrite (IH bytes') by (lia || exact Ebytes).
+        rewrite <- (Integers.repr_unsigned b), Eb, Integers.repr_unsigned. reflexivity.
+Qed.
+
+Lemma of_big_endian_range : forall bytes : list (@Integers.bit_int 8),
+    length bytes = 8%nat -> 0 <= of_big_endian bytes < two64.
+Proof.
+    intros bytes Hlen.
+    do 8 (destruct bytes as [| ? bytes]; [discriminate |]). destruct bytes; [| discriminate].
+    clear Hlen. unfold of_big_endian, two64. cbn [fold_left].
+    repeat match goal with b : @Integers.bit_int 8 |- _ =>
+        let H := fresh in
+        pose proof (Integers.unsigned_range b) as H;
+        replace (@Integers.modulus 8) with 256 in H by (vm_compute; reflexivity);
+        generalize dependent (Integers.unsigned b); clear b
+    end.
+    intros. lia.
+Qed.
+
+(** The other direction of [big_endian_value] *)
+Lemma big_endian_of_big_endian : forall bytes : list (@Integers.bit_int 8),
+    length bytes = 8%nat -> big_endian (of_big_endian bytes) = bytes.
+Proof.
+    intros bytes Hlen. apply of_big_endian_inj; [rewrite Hlen; reflexivity |].
+    unfold of_big_endian at 1. apply big_endian_value, of_big_endian_range, Hlen.
+Qed.
+
+Lemma bits_of_big_endian : forall x : @Integers.bit_int 64,
+    bits_of_bytes (big_endian (Integers.unsigned x)) = Some x.
+Proof.
+    intros x. unfold bits_of_bytes.
+    change (Nat.eqb (length (big_endian (Integers.unsigned x))) 8) with true. cbv iota.
+    unfold of_big_endian. rewrite big_endian_value.
+    - rewrite Integers.repr_unsigned. reflexivity.
+    - pose proof (Integers.unsigned_range x) as H. rewrite modulus_64 in H. exact H.
+Qed.
+
+(** [deserialize] gives v for exactly the bytes which [serializes] relates to v *)
+Lemma deserialize_serializes : forall ty bytes v,
+    deserialize ty bytes = Some v <-> serializes ty v bytes.
+Proof.
+    intros ty bytes v. split.
+    - intros E.
+      assert (Hbits : forall x, bits_of_bytes bytes = Some x -> bytes = big_endian (Integers.unsigned x)).
+      { unfold bits_of_bytes. intros x Hx.
+        destruct (Nat.eqb_spec (length bytes) 8) as [Hlen |]; [| discriminate].
+        injection Hx as <-. rewrite unsigned_repr64 by (apply of_big_endian_range, Hlen).
+        symmetry. apply big_endian_of_big_endian, Hlen. }
+      destruct ty; cbn [deserialize] in E; try discriminate.
+      + (* bool *)
+        destruct bytes as [| b [| ? ?]]; try discriminate.
+        pose proof (Integers.eq_spec b (Integers.repr 255)) as H255.
+        pose proof (Integers.eq_spec b (Integers.repr 0)) as H0.
+        destruct (Integers.eq b (Integers.repr 255)).
+        * injection E as <-. subst b. exact (S_Bool true).
+        * destruct (Integers.eq b (Integers.repr 0)); [| discriminate].
+          injection E as <-. subst b. exact (S_Bool false).
+      + (* f64 *)
+        destruct (bits_of_bytes bytes) as [x |]; [| discriminate].
+        cbn [Datatypes.option_map] in E. injection E as <-.
+        pose proof (S_F64 (Float.of_bits x)) as H. rewrite Float.to_of_bits in H.
+        rewrite (Hbits x eq_refl). exact H.
+      + (* i64 *)
+        destruct (bits_of_bytes bytes) as [x |]; [| discriminate].
+        cbn [Datatypes.option_map] in E. injection E as <-. rewrite (Hbits x eq_refl). apply S_I64.
+      + (* u64 *)
+        destruct (bits_of_bytes bytes) as [x |]; [| discriminate].
+        cbn [Datatypes.option_map] in E. injection E as <-. rewrite (Hbits x eq_refl). apply S_U64.
+    - intros H. destruct H; cbn [deserialize].
+      + destruct b; reflexivity.
+      + rewrite bits_of_big_endian. reflexivity.
+      + rewrite bits_of_big_endian. reflexivity.
+      + rewrite bits_of_big_endian. cbn [Datatypes.option_map]. rewrite Float.of_to_bits. reflexivity.
 Qed.
 
 (** * The program logic *)
@@ -598,7 +710,10 @@ Lemma answer_rel_tlm : forall ctx z ty v call d,
 Proof.
     intros * Hctx H. inversion H.
     repeat match goal with E : existT _ _ _ = existT _ _ _ |- _ => apply Classical_Prop.EqdepTheory.inj_pair2 in E end.
-    subst. match goal with Hs : serializes ?ty' _ _ |- _ => replace ty' with ty in Hs by congruence end.
+    subst.
+    match goal with Hs : deserialize ?ty' _ = _ |- _ =>
+        replace ty' with ty in Hs by congruence; apply deserialize_serializes in Hs
+    end.
     eexists _, _. split; [reflexivity |]. split; eassumption.
 Qed.
 Arguments answer_rel_tlm : clear implicits.
